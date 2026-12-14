@@ -1,0 +1,48 @@
+name: Portfolio ändern
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: write
+  issues: write
+  actions: write
+
+concurrency:
+  group: bot
+  cancel-in-progress: false
+
+jobs:
+  aendern:
+    # Nur Issues vom Besitzer des Projekts mit dem Titel "Portfolio: ..."
+    if: github.event.issue.user.login == github.repository_owner && startsWith(github.event.issue.title, 'Portfolio:')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Portfolio übernehmen
+        env:
+          TITEL: ${{ github.event.issue.title }}
+        run: python portfolio.py
+
+      - name: Speichern
+        run: |
+          git config user.name "spielgeld-bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add portfolio.json
+          git commit -m "Portfolio geändert" || echo "Keine Änderung"
+          git pull --rebase --autostash || true
+          git push
+
+      - name: Bot starten und Issue schließen
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMMER: ${{ github.event.issue.number }}
+        run: |
+          gh workflow run bot.yml
+          gh issue close "$NUMMER" --comment "$(cat kommentar.txt)"

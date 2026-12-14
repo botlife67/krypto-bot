@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Krypto-Bot">
+<meta name="theme-color" content="#0d1117">
+<title>Krypto-Bot</title>
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230d1117'/%3E%3Cpolyline points='15,70 35,55 50,62 70,35 85,28' fill='none' stroke='%2330d158' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e;
+          --green:#30d158; --red:#ff453a; --blue:#4c8dff; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--text);
+         font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+         padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); }
+  .wrap { max-width:640px; margin:0 auto; }
+  .badge { display:inline-block; font-size:12px; padding:3px 9px; border-radius:99px;
+           background:#2d2a12; color:#f2cc60; margin-bottom:8px; }
+  h1 { font-size:15px; font-weight:600; color:var(--muted); margin:0; }
+  .big { font-size:42px; font-weight:700; letter-spacing:-1px; margin:2px 0; }
+  .sub { font-size:17px; font-weight:600; }
+  .pos { color:var(--green); } .neg { color:var(--red); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:16px;
+          padding:14px; margin-top:14px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.5px;
+             color:var(--muted); margin:0 0 10px; font-weight:600; }
+  .row { display:flex; justify-content:space-between; align-items:center;
+         padding:8px 0; border-top:1px solid var(--line); }
+  .row:first-of-type { border-top:none; }
+  .muted { color:var(--muted); font-size:13px; }
+  .pill { font-size:12px; font-weight:600; padding:3px 9px; border-radius:99px; }
+  .pill.buy { background:#12301c; color:var(--green); }
+  .pill.sell { background:#3a1715; color:var(--red); }
+  .legend { display:flex; gap:14px; font-size:13px; color:var(--muted); margin-top:6px; }
+  .dot { display:inline-block; width:10px; height:3px; border-radius:2px; margin-right:5px; vertical-align:middle; }
+  svg { width:100%; height:auto; display:block; }
+  .warn { background:#3a1715; color:#ffb4ae; border-radius:12px; padding:10px 12px; margin-top:14px; font-size:14px; display:none; }
+  button { margin-top:16px; width:100%; padding:12px; border-radius:12px; border:1px solid var(--line);
+           background:var(--card); color:var(--text); font-size:15px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <span class="badge">SPIELGELD · kein echtes Geld</span>
+  <h1>Depotwert</h1>
+  <div class="big" id="wert">–</div>
+  <div class="sub" id="plus">lädt …</div>
+  <div class="muted" id="seit"></div>
+  <div class="warn" id="warn"></div>
+
+  <div class="card">
+    <h2>Verlauf</h2>
+    <div id="chart"></div>
+    <div class="legend">
+      <span><span class="dot" style="background:var(--blue)"></span>Bot</span>
+      <span><span class="dot" style="background:var(--muted)"></span>Nur halten</span>
+    </div>
+    <div class="muted" id="vergleich" style="margin-top:8px"></div>
+  </div>
+
+  <div class="card"><h2>Coins</h2><div id="coins"></div></div>
+  <div class="card"><h2>Letzte Trades</h2><div id="trades"></div></div>
+
+  <button onclick="laden()">Aktualisieren</button>
+  <div class="muted" id="lauf" style="text-align:center;margin-top:10px"></div>
+</div>
+
+<script>
+const fmt = n => n.toLocaleString("de-DE", {style:"currency", currency:"EUR"});
+const zeit = s => new Date(s).toLocaleString("de-DE", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"});
+const vz = n => (n >= 0 ? "+" : "") ;
+
+function chart(verlauf) {
+  if (verlauf.length < 2) return '<div class="muted">Noch zu wenig Daten – nach ein paar Stunden erscheint hier die Kurve.</div>';
+  const W = 600, H = 220, P = 8;
+  const alle = verlauf.flatMap(v => [v.wert, v.halten]);
+  const min = Math.min(...alle), max = Math.max(...alle), sp = (max - min) || 1;
+  const x = i => P + i * (W - 2*P) / (verlauf.length - 1);
+  const y = v => H - P - (v - min) * (H - 2*P) / sp;
+  const pfad = key => verlauf.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v[key]).toFixed(1)).join(" ");
+  return `<svg viewBox="0 0 ${W} ${H}">
+    <path d="${pfad('halten')}" fill="none" stroke="#8b949e" stroke-width="2" stroke-dasharray="5 5"/>
+    <path d="${pfad('wert')}" fill="none" stroke="#4c8dff" stroke-width="3" stroke-linejoin="round"/>
+    <text x="${W-P}" y="16" fill="#8b949e" font-size="13" text-anchor="end">${fmt(max)}</text>
+    <text x="${W-P}" y="${H-12}" fill="#8b949e" font-size="13" text-anchor="end">${fmt(min)}</text>
+  </svg>`;
+}
+
+// Online (GitHub Pages) per fetch, lokal auf dem Mac (file://) per <script src="data.js">
+function holeDaten() {
+  if (location.protocol !== "file:") {
+    // Auf GitHub Pages direkt die neueste Datei aus dem Projekt lesen (schneller aktuell)
+    let url = "data.json";
+    if (location.hostname.endsWith(".github.io")) {
+      const user = location.hostname.split(".")[0];
+      const repo = location.pathname.split("/")[1] || "krypto-bot";
+      url = `https://raw.githubusercontent.com/${user}/${repo}/main/docs/data.json`;
+    }
+    const lade = u => fetch(u + "?t=" + Date.now(), {cache: "no-store"}).then(r => {
+      if (!r.ok) throw new Error("data.json nicht gefunden"); return r.json(); });
+    return lade(url).catch(() => lade("data.json"));
+  }
+  return new Promise((ok, fehler) => {
+    const alt = document.getElementById("datajs"); if (alt) alt.remove();
+    const s = document.createElement("script");
+    s.id = "datajs"; s.src = "data.js?t=" + Date.now();
+    s.onload = () => window.BOT_DATA ? ok(window.BOT_DATA) : fehler(new Error("leer"));
+    s.onerror = () => fehler(new Error("data.js fehlt"));
+    document.body.appendChild(s);
+  });
+}
+
+async function laden() {
+  try {
+    const d = await holeDaten();
+    const plus = d.wert - d.start_kapital, proz = plus / d.start_kapital * 100;
+    document.getElementById("wert").textContent = fmt(d.wert);
+    const p = document.getElementById("plus");
+    p.textContent = `${vz(plus)}${fmt(plus)} (${vz(proz)}${proz.toFixed(2).replace(".", ",")} %)`;
+    p.className = "sub " + (plus >= 0 ? "pos" : "neg");
+    document.getElementById("seit").textContent = `Start: ${fmt(d.start_kapital)} am ${zeit(d.start)}`;
+
+    document.getElementById("chart").innerHTML = chart(d.verlauf);
+    const diff = d.wert - d.halten;
+    document.getElementById("vergleich").innerHTML =
+      `Nur halten wäre jetzt ${fmt(d.halten)} – der Bot ist <b class="${diff >= 0 ? 'pos' : 'neg'}">${vz(diff)}${fmt(diff)}</b> ${diff >= 0 ? 'besser' : 'schlechter'}.`;
+
+    document.getElementById("coins").innerHTML = Object.entries(d.coins).map(([n, c]) => {
+      const imCoin = c.menge > 0;
+      const wert = c.cash + c.menge * c.preis;
+      return `<div class="row"><div><b>${n}</b> <span class="muted">${fmt(c.preis)}</span><br>
+        <span class="muted">${imCoin ? "investiert" : "in Euro geparkt"} · ${fmt(wert)}</span></div>
+        <span class="pill ${c.signal === 'KAUFEN' ? 'buy' : 'sell'}">${c.signal === 'KAUFEN' ? 'Trend ↑' : 'Trend ↓'}</span></div>`;
+    }).join("");
+
+    const t = d.trades.slice(-15).reverse();
+    document.getElementById("trades").innerHTML = t.length ? t.map(tr =>
+      `<div class="row"><div><b class="${tr.art === 'Kauf' ? 'pos' : 'neg'}">${tr.art}</b> ${tr.coin}<br>
+        <span class="muted">${zeit(tr.zeit)} · Kurs ${fmt(tr.preis)}</span></div><span>${fmt(tr.betrag)}</span></div>`
+    ).join("") : '<div class="muted">Noch keine Trades. Der Bot wartet auf ein Signal.</div>';
+
+    const alter = (Date.now() - new Date(d.letzter_lauf)) / 36e5;
+    document.getElementById("lauf").textContent = "Letzter Bot-Lauf: " + zeit(d.letzter_lauf);
+    const w = document.getElementById("warn");
+    if (alter > 4) { w.style.display = "block";
+      w.textContent = `⚠️ Der Bot ist seit ${Math.floor(alter)} Stunden nicht gelaufen. Schau in GitHub unter „Actions“ nach.`; }
+    else w.style.display = "none";
+  } catch (e) {
+    document.getElementById("plus").textContent = "Noch keine Daten – ist der Bot schon einmal gelaufen?";
+  }
+}
+laden();
+setInterval(laden, 5 * 60 * 1000);
+</script>
+</body>
+</html>

@@ -69,20 +69,18 @@ def positionen(adresse):
     for eintrag in stand.get("assetPositions", []):
         p = eintrag.get("position", {})
         groesse = float(p.get("szi") or 0)
-        if p.get("coin") in bot.COINS and groesse:
-            out[p["coin"]] = {"r": "LONG" if groesse > 0 else "SHORT",
+        name = p.get("coin", "")
+        if name[:1] == "k" and name[1:].isupper():
+            name = name[1:]   # Hyperliquid schreibt kleine Coins als kPEPE, kSHIB ...
+        if groesse:
+            out[name] = {"r": "LONG" if groesse > 0 else "SHORT",
                               "wert": round(float(p.get("positionValue") or 0)),
                               "hebel": (p.get("leverage") or {}).get("value")}
     return out
 
 
 def lade_depot(preise):
-    if os.path.exists(DATEI):
-        with open(DATEI, encoding="utf-8") as f:
-            d = json.load(f)
-        if set(d.get("coins", {})) == set(bot.COINS):
-            return d
-    return bot.neues_depot(preise)
+    return bot.lade_depot(preise, DATEI)
 
 
 def main():
@@ -104,16 +102,23 @@ def main():
 
     # 2. Ihre Positionen abfragen
     stimmen = {n: {"long": 0, "short": 0} for n in bot.COINS}
+    markt_konsens = {}
     erreicht = 0
     for t in depot.get("trader", []):
         try:
-            t["pos"] = positionen(t["adresse"])
+            alle_pos = positionen(t["adresse"])
             erreicht += 1
         except Exception as e:
             print("Positionen nicht abrufbar:", t["adresse"][:10], e)
             continue
-        for n, p in t["pos"].items():
-            stimmen[n]["long" if p["r"] == "LONG" else "short"] += 1
+        t["pos"] = {n: p for n, p in alle_pos.items() if n in bot.COINS}
+        for n, p in alle_pos.items():
+            seite = "long" if p["r"] == "LONG" else "short"
+            markt_konsens.setdefault(n, {"long": 0, "short": 0})[seite] += 1
+            if n in stimmen:
+                stimmen[n][seite] += 1
+    if erreicht:
+        depot["markt_konsens"] = markt_konsens
     depot["status"] = "ok" if erreicht else "Hyperliquid nicht erreichbar"
 
     def trade(name, art, preis, betrag, ergebnis=None, hebel=None):
@@ -122,6 +127,8 @@ def main():
         if ergebnis is not None:
             t["ergebnis"] = round(ergebnis, 2)
         depot["trades"].append(t)
+
+    bot.raeume_auf(depot, trade, meldungen)
 
     # 3. Handeln (gleiche Regeln wie der eigene Bot)
     for name, k in kerzen.items():
@@ -166,9 +173,7 @@ def main():
         c.update({"preis": preis, "konsens": {"long": lang, "short": kurz},
                   "signal": "KAUFEN" if lang > kurz else "VERKAUFEN", "pleite": c["cash"] <= 1 and not c["pos"]})
 
-    wert = sum(bot.wert_coin(c, preise[n]) for n, c in depot["coins"].items())
-    anteil = depot["start_kapital"] / len(bot.COINS)
-    halten = sum(anteil * preise[n] / c["startpreis"] for n, c in depot["coins"].items())
+    wert, halten = bot.depot_werte(depot, preise)
     depot["verlauf"].append({"zeit": zeit.isoformat(), "wert": round(wert, 2), "halten": round(halten, 2)})
     depot["verlauf"] = depot["verlauf"][-3500:]
     depot["trades"] = depot["trades"][-300:]

@@ -21,6 +21,8 @@ import os
 import random
 import time
 import urllib.request
+
+import lernen
 from datetime import datetime, timezone
 
 # ---------------- Einstellungen (hier darfst du rumspielen) ----------------
@@ -33,9 +35,11 @@ COINS = {                        # Name -> Kraken-Handelspaar
 HEBEL = 2                        # 1 = ohne Hebel, 2 = doppelt, 5 = fünffach ...
 SHORT_ERLAUBT = True             # False = im Abwärtstrend nur warten statt shorten
 ZEITRAHMEN = {"15m": 15, "1h": 60, "4h": 240}   # Charts, auf die der Bot schaut (Minuten)
-EINSTIEG_STIMMEN = 3             # so viele Charts müssen einig sein (3 = alle, 2 = Mehrheit)
-EMA_SCHNELL = 20                 # Kerzen
-EMA_LANGSAM = 50                 # Kerzen
+EINSTIEG_STIMMEN = 3             # Startwert: so viele Charts müssen einig sein (3 = alle, 2 = Mehrheit)
+EMA_SCHNELL = 20                 # Startwert schneller Durchschnitt (Kerzen)
+EMA_LANGSAM = 50                 # Startwert langsamer Durchschnitt (Kerzen)
+LERNEN = True                    # Bot sucht sich selbst bessere Einstellungen (siehe lernen.py)
+LERNEN_ALLE_STUNDEN = 24         # wie oft er neu lernt
 GEBUEHR = 0.0026                 # 0,26 % auf die Positionsgröße, beim Öffnen und Schließen
 HALTEKOSTEN_PRO_STUNDE = 0.00005 # 0,005 %/Std. (= 0,02 % alle 4 Std.) bei Hebel oder Short
 RESTMARGE = 0.10                 # Liquidation, wenn nur noch 10 % vom Einsatz übrig sind
@@ -188,6 +192,28 @@ def main():
     depot = lade_depot(preise)
     meldungen, alarm = [], False
 
+    # 0. Selbst-Lernen (einmal am Tag): beste Einstellung an den letzten Tagen suchen
+    lern = depot.setdefault("lernen", {})
+    aktiv = lern.get("aktiv") or {"schnell": EMA_SCHNELL, "langsam": EMA_LANGSAM, "einstieg": EINSTIEG_STIMMEN}
+    if LERNEN and ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
+        try:
+            cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
+                   "restmarge": RESTMARGE, "short": SHORT_ERLAUBT}
+            erg = lernen.lerne(kerzen, ZEITRAHMEN, aktiv, cfg)
+            aktiv = erg["aktiv"]
+            lern.update({"aktiv": aktiv, "zuletzt": zeit.isoformat(), "zuletzt_ts": ts,
+                         "tabelle": erg["tabelle"], "lern_tage": erg["lern_tage"], "pruef_tage": erg["pruef_tage"]})
+            lern.setdefault("historie", []).append({"zeit": zeit.isoformat(), "wechsel": erg["wechsel"], "aktiv": aktiv,
+                                                    "vorher": erg["vorher"], "bester": erg["bester"]})
+            lern["historie"] = lern["historie"][-30:]
+            text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(ZEITRAHMEN)} Charts"
+            if erg["wechsel"]:
+                meldungen.append(f"🧠 Bot hat gelernt und wechselt auf: {text}")
+            print("Gelernt:", "Wechsel" if erg["wechsel"] else "bleibt", text)
+        except Exception as e:  # Lernen darf den Bot nie lahmlegen
+            print("Lernen fehlgeschlagen:", e)
+    ema_s, ema_l, einstieg = aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"]
+
     def trade(name, art, preis, betrag, ergebnis=None, hebel=None):
         t = {"zeit": zeit.isoformat(), "coin": name, "art": art, "preis": preis,
              "betrag": round(betrag, 2), "hebel": hebel or HEBEL}
@@ -225,14 +251,14 @@ def main():
         # 2. Trend in jedem Chart
         trends = {}
         for tf, kk in alle.items():
-            schluss = [x["c"] for x in kk[:-1]][-EMA_LANGSAM * 4:]
-            trends[tf] = ema(schluss, EMA_SCHNELL) > ema(schluss, EMA_LANGSAM)
+            schluss = [x["c"] for x in kk[:-1]][-ema_l * 4:]
+            trends[tf] = ema(schluss, ema_s) > ema(schluss, ema_l)
         auf = sum(trends.values())
         ab = len(trends) - auf
         mehrheit = len(trends) // 2 + 1
-        if auf >= EINSTIEG_STIMMEN:
+        if auf >= einstieg:
             ziel = "LONG"
-        elif ab >= EINSTIEG_STIMMEN and SHORT_ERLAUBT:
+        elif ab >= einstieg and SHORT_ERLAUBT:
             ziel = "SHORT"
         else:
             ziel = None
@@ -267,7 +293,7 @@ def main():
     depot["trades"] = depot["trades"][-300:]
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
                   "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
-                  "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": EINSTIEG_STIMMEN})
+                  "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg})
 
     plus = wert - depot["start_kapital"]
     if meldungen:

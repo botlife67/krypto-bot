@@ -7,154 +7,448 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="Krypto-Bot">
-<meta name="theme-color" content="#0d1117">
+<meta name="theme-color" content="#07090f">
 <title>Krypto-Bot</title>
-<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230d1117'/%3E%3Cpolyline points='15,70 35,55 50,62 70,35 85,28' fill='none' stroke='%2330d158' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2307090f'/%3E%3Cpolyline points='15,70 35,55 50,62 70,35 85,28' fill='none' stroke='%2300e396' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
-  :root { --bg:#0d1117; --card:#161b22; --line:#30363d; --text:#e6edf3; --muted:#8b949e;
-          --green:#30d158; --red:#ff453a; --blue:#4c8dff; }
-  * { box-sizing:border-box; }
-  body { margin:0; background:var(--bg); color:var(--text);
-         font:16px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-         padding: calc(env(safe-area-inset-top) + 16px) 16px calc(env(safe-area-inset-bottom) + 24px); }
-  .wrap { max-width:640px; margin:0 auto; }
-  .badge { display:inline-block; font-size:12px; padding:3px 9px; border-radius:99px;
-           background:#2d2a12; color:#f2cc60; margin-bottom:8px; }
-  h1 { font-size:15px; font-weight:600; color:var(--muted); margin:0; }
-  .big { font-size:42px; font-weight:700; letter-spacing:-1px; margin:2px 0; }
-  .sub { font-size:17px; font-weight:600; }
-  .pos { color:var(--green); } .neg { color:var(--red); }
-  .card { background:var(--card); border:1px solid var(--line); border-radius:16px;
-          padding:14px; margin-top:14px; }
-  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.5px;
-             color:var(--muted); margin:0 0 10px; font-weight:600; }
-  .row { display:flex; justify-content:space-between; align-items:center;
-         padding:8px 0; border-top:1px solid var(--line); }
-  .row:first-of-type { border-top:none; }
-  .muted { color:var(--muted); font-size:13px; }
-  .pill { font-size:12px; font-weight:600; padding:3px 9px; border-radius:99px; }
-  .pill.buy { background:#12301c; color:var(--green); }
-  .pill.sell { background:#3a1715; color:var(--red); }
-  .legend { display:flex; gap:14px; font-size:13px; color:var(--muted); margin-top:6px; }
-  .dot { display:inline-block; width:10px; height:3px; border-radius:2px; margin-right:5px; vertical-align:middle; }
-  svg { width:100%; height:auto; display:block; }
-  .warn { background:#3a1715; color:#ffb4ae; border-radius:12px; padding:10px 12px; margin-top:14px; font-size:14px; display:none; }
-  button { margin-top:16px; width:100%; padding:12px; border-radius:12px; border:1px solid var(--line);
-           background:var(--card); color:var(--text); font-size:15px; }
+:root{--bg:#07090f;--card:#0d121c;--card2:#121a28;--line:#1e2738;--text:#e8edf5;--muted:#7d8799;--up:#00e396;--down:#ff4d6d;--blue:#3b82f6;--orange:#f59e0b}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 24px);background:radial-gradient(1100px 520px at 50% -180px,#11203d 0%,var(--bg) 62%) fixed}
+.wrap{max-width:1200px;margin:0 auto}
+.num{font-variant-numeric:tabular-nums}
+.up{color:var(--up)!important}.down{color:var(--down)!important}.muted{color:var(--muted)}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+.logo{font-weight:900;letter-spacing:2px;font-size:19px}.logo b{color:var(--up)}
+.right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.5px;padding:5px 10px;border-radius:99px;border:1px solid}
+.live{color:var(--up);background:rgba(0,227,150,.08);border-color:rgba(0,227,150,.35)}
+.live.off{color:var(--down);background:rgba(255,77,109,.08);border-color:rgba(255,77,109,.35)}
+.live i{width:8px;height:8px;border-radius:50%;background:currentColor;animation:puls 1.3s infinite}
+@keyframes puls{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
+.spiel{color:#f7c948;background:rgba(247,201,72,.08);border-color:rgba(247,201,72,.35)}
+.clock{font-size:13px;color:var(--muted);font-weight:600}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.lbl{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-weight:800}
+.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.kv{font-size:27px;font-weight:900;margin-top:4px;letter-spacing:-.5px;border-radius:8px;transition:color .25s}
+.ks{font-size:13px;margin-top:2px;color:var(--muted);font-weight:600}
+.fu{animation:fu .9s}.fd{animation:fd .9s}
+@keyframes fu{0%{background:rgba(0,227,150,.28)}100%{background:transparent}}
+@keyframes fd{0%{background:rgba(255,77,109,.28)}100%{background:transparent}}
+.warn{display:none;margin-top:10px;background:rgba(255,77,109,.1);border:1px solid rgba(255,77,109,.35);color:#ffb3c0;border-radius:14px;padding:10px 12px;font-size:14px}
+.main{display:grid;grid-template-columns:1fr 290px;gap:10px;margin-top:10px}
+.ch{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
+.pair{font-size:14px;font-weight:800;color:var(--muted)}
+.big{font-size:38px;font-weight:900;letter-spacing:-1px;padding:0 6px;margin-left:-6px;border-radius:10px;line-height:1.15}
+.tabs{display:flex;gap:6px;flex-wrap:wrap}
+.tab{background:rgba(7,9,15,.6);border:1px solid var(--line);color:var(--muted);padding:7px 11px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit}
+.tab.on{color:var(--text);border-color:var(--blue);background:rgba(59,130,246,.16)}
+#chart{height:450px;position:relative}
+.leg{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+.leg span:before{content:"";display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--c)}
+.side{display:flex;flex-direction:column;gap:10px}
+.coin{display:flex;justify-content:space-between;align-items:center;padding:10px;border-radius:12px;border:1px solid var(--line);cursor:pointer;margin-top:8px;background:rgba(7,9,15,.4)}
+.coin.on{border-color:var(--blue);background:rgba(59,130,246,.12)}
+.coin b{font-size:15px}.coin .p{font-weight:800;text-align:right;border-radius:6px;padding:0 4px}
+.row{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+.row:first-of-type{border-top:0}
+.sig{font-size:20px;font-weight:900;margin:6px 0 2px}
+.count{font-size:30px;font-weight:900;letter-spacing:-.5px;margin-top:4px}
+#equity{height:220px}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);padding:8px 6px;border-bottom:1px solid var(--line)}
+td{padding:9px 6px;border-bottom:1px solid rgba(30,39,56,.6)}
+tr.neu td{animation:fu 2.5s}
+.tag{font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px}
+.tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}
+.foot{text-align:center;font-size:12px;color:var(--muted);margin-top:14px}
+.mt{margin-top:10px}
+@media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.main{grid-template-columns:1fr}#chart{height:340px}.kv{font-size:22px}.big{font-size:30px}}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <span class="badge">SPIELGELD · kein echtes Geld</span>
-  <h1>Depotwert</h1>
-  <div class="big" id="wert">–</div>
-  <div class="sub" id="plus">lädt …</div>
-  <div class="muted" id="seit"></div>
+  <header>
+    <div class="logo">&#9670; KRYPTO<b>BOT</b></div>
+    <div class="right">
+      <span class="pill live off" id="live"><i></i><span id="livetxt">VERBINDE</span></span>
+      <span class="pill spiel">SPIELGELD</span>
+      <span class="clock num" id="uhr">--:--:--</span>
+    </div>
+  </header>
+
+  <div class="kpis">
+    <div class="card"><div class="lbl">Depotwert</div><div class="kv num" id="k_wert">&ndash;</div><div class="ks num" id="k_start">Start: 1.000,00 &euro;</div></div>
+    <div class="card"><div class="lbl">Gewinn / Verlust</div><div class="kv num" id="k_plus">&ndash;</div><div class="ks num" id="k_proz">&ndash;</div></div>
+    <div class="card"><div class="lbl">Bot vs. nur halten</div><div class="kv num" id="k_diff">&ndash;</div><div class="ks num" id="k_halten">&ndash;</div></div>
+    <div class="card"><div class="lbl">N&auml;chster Bot-Lauf</div><div class="kv num" id="k_count">--:--</div><div class="ks num" id="k_trades">&ndash;</div></div>
+  </div>
   <div class="warn" id="warn"></div>
 
-  <div class="card">
-    <h2>Verlauf</h2>
-    <div id="chart"></div>
-    <div class="legend">
-      <span><span class="dot" style="background:var(--blue)"></span>Bot</span>
-      <span><span class="dot" style="background:var(--muted)"></span>Nur halten</span>
+  <div class="main">
+    <div class="card">
+      <div class="ch">
+        <div>
+          <div class="pair" id="pair">BTC / EUR</div>
+          <div class="big num" id="bigpx">&ndash;</div>
+          <div class="ks num" id="bigchg">&ndash;</div>
+        </div>
+        <div class="tabs" id="ivtabs"></div>
+      </div>
+      <div id="chart"></div>
+      <div class="leg">
+        <span style="--c:#3b82f6">Schnell (20)</span>
+        <span style="--c:#f59e0b">Langsam (50)</span>
+        <span style="--c:#00e396">&#9650; Kauf</span>
+        <span style="--c:#ff4d6d">&#9660; Verkauf</span>
+      </div>
     </div>
-    <div class="muted" id="vergleich" style="margin-top:8px"></div>
+    <div class="side">
+      <div class="card">
+        <div class="lbl">Live-Kurse</div>
+        <div class="coin on" data-c="BTC"><div><b>BTC</b><div class="ks">Bitcoin</div></div><div><div class="p num" id="p_BTC">&ndash;</div><div class="ks num" id="c_BTC" style="text-align:right">&ndash;</div></div></div>
+        <div class="coin" data-c="ETH"><div><b>ETH</b><div class="ks">Ethereum</div></div><div><div class="p num" id="p_ETH">&ndash;</div><div class="ks num" id="c_ETH" style="text-align:right">&ndash;</div></div></div>
+      </div>
+      <div class="card">
+        <div class="lbl">Bot-Signal <span id="sigcoin">BTC</span></div>
+        <div class="sig" id="sig">&ndash;</div>
+        <div class="ks" id="sigtxt">&ndash;</div>
+        <div class="mt" id="pos"></div>
+      </div>
+    </div>
   </div>
 
-  <div class="card"><h2>Coins</h2><div id="coins"></div></div>
-  <div class="card"><h2>Letzte Trades</h2><div id="trades"></div></div>
+  <div class="card mt">
+    <div class="ch"><div class="lbl">Depot-Verlauf</div><div class="leg" style="margin:0"><span style="--c:#3b82f6">Bot</span><span style="--c:#7d8799">Nur halten</span></div></div>
+    <div id="equity"></div>
+  </div>
 
-  <button onclick="laden()">Aktualisieren</button>
-  <div class="muted" id="lauf" style="text-align:center;margin-top:10px"></div>
+  <div class="card mt">
+    <div class="ch"><div class="lbl">Alle K&auml;ufe &amp; Verk&auml;ufe</div><div class="ks num" id="tcount"></div></div>
+    <div class="tw"><table>
+      <thead><tr><th>Zeit</th><th>Coin</th><th>Aktion</th><th>Kurs</th><th>Betrag</th><th>Ergebnis</th></tr></thead>
+      <tbody id="trades"><tr><td colspan="6" class="muted">Noch keine Trades &ndash; der Bot wartet auf ein Kaufsignal.</td></tr></tbody>
+    </table></div>
+  </div>
+
+  <div class="foot" id="foot">Kurse live von Kraken &middot; der Bot handelt st&uuml;ndlich mit Spielgeld &middot; kein echtes Geld</div>
 </div>
 
 <script>
-const fmt = n => n.toLocaleString("de-DE", {style:"currency", currency:"EUR"});
-const zeit = s => new Date(s).toLocaleString("de-DE", {day:"2-digit", month:"2-digit", hour:"2-digit", minute:"2-digit"});
-const vz = n => (n >= 0 ? "+" : "") ;
+var COINS = {BTC: {rest: "XBTEUR", ws: "BTC/EUR"}, ETH: {rest: "ETHEUR", ws: "ETH/EUR"}};
+var IV = {"1m": 1, "15m": 15, "1h": 60, "4h": 240, "1D": 1440};
+var OFF = -new Date().getTimezoneOffset() * 60;
+var S = {coin: "BTC", iv: "1h", depot: null, px: {}, chg: {}, kerzen: [], wsOk: false, ws: null, letzterLauf: "", alt: {}, tradeIds: null};
+var $ = function (id) { return document.getElementById(id); };
 
-function chart(verlauf) {
-  if (verlauf.length < 2) return '<div class="muted">Noch zu wenig Daten – nach ein paar Stunden erscheint hier die Kurve.</div>';
-  const W = 600, H = 220, P = 8;
-  const alle = verlauf.flatMap(v => [v.wert, v.halten]);
-  const min = Math.min(...alle), max = Math.max(...alle), sp = (max - min) || 1;
-  const x = i => P + i * (W - 2*P) / (verlauf.length - 1);
-  const y = v => H - P - (v - min) * (H - 2*P) / sp;
-  const pfad = key => verlauf.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v[key]).toFixed(1)).join(" ");
-  return `<svg viewBox="0 0 ${W} ${H}">
-    <path d="${pfad('halten')}" fill="none" stroke="#8b949e" stroke-width="2" stroke-dasharray="5 5"/>
-    <path d="${pfad('wert')}" fill="none" stroke="#4c8dff" stroke-width="3" stroke-linejoin="round"/>
-    <text x="${W-P}" y="16" fill="#8b949e" font-size="13" text-anchor="end">${fmt(max)}</text>
-    <text x="${W-P}" y="${H-12}" fill="#8b949e" font-size="13" text-anchor="end">${fmt(min)}</text>
-  </svg>`;
+function eur(n) { return n.toLocaleString("de-DE", {style: "currency", currency: "EUR"}); }
+function zahl(n) { return n.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function vz(n) { return n > 0 ? "+" : ""; }
+function farbe(el, n) { el.classList.toggle("up", n > 0); el.classList.toggle("down", n < 0); }
+function blitz(el, richtung) {
+  el.classList.remove("fu", "fd"); void el.offsetWidth;
+  if (richtung) el.classList.add(richtung > 0 ? "fu" : "fd");
+}
+function zeit(s) { return new Date(s).toLocaleString("de-DE", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}); }
+function zz(n) { return (n < 10 ? "0" : "") + n; }
+
+/* ---------- Charts ---------- */
+var LC = window.LightweightCharts;
+var basis = {
+  autoSize: true,
+  layout: {background: {type: "solid", color: "transparent"}, textColor: "#7d8799", fontSize: 12},
+  grid: {vertLines: {color: "rgba(30,39,56,.55)"}, horzLines: {color: "rgba(30,39,56,.55)"}},
+  rightPriceScale: {borderColor: "#1e2738"},
+  timeScale: {borderColor: "#1e2738", timeVisible: true, secondsVisible: false},
+  localization: {locale: "de-DE", priceFormatter: zahl}
+};
+var chart = LC.createChart($("chart"), basis);
+var kSerie = chart.addCandlestickSeries({upColor: "#00e396", downColor: "#ff4d6d", borderVisible: false, wickUpColor: "#00e396", wickDownColor: "#ff4d6d"});
+var eSchnell = chart.addLineSeries({color: "#3b82f6", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+var eLangsam = chart.addLineSeries({color: "#f59e0b", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+
+var eqChart = LC.createChart($("equity"), basis);
+var eqHalten = eqChart.addLineSeries({color: "#7d8799", lineWidth: 2, lineStyle: 2, priceLineVisible: false, lastValueVisible: false});
+var eqBot = eqChart.addAreaSeries({lineColor: "#3b82f6", topColor: "rgba(59,130,246,.35)", bottomColor: "rgba(59,130,246,0)", lineWidth: 3, priceLineVisible: false});
+
+function emaReihe(kerzen, n) {
+  var k = 2 / (n + 1), e = null, out = [];
+  for (var i = 0; i < kerzen.length; i++) {
+    e = e === null ? kerzen[i].close : kerzen[i].close * k + e * (1 - k);
+    out.push({time: kerzen[i].time + OFF, value: e});
+  }
+  return out;
+}
+function lokal(k) { return {time: k.time + OFF, open: k.open, high: k.high, low: k.low, close: k.close}; }
+
+function setzeMarker() {
+  var d = S.depot, sek = IV[S.iv] * 60;
+  if (!d || !S.kerzen.length) { kSerie.setMarkers([]); return; }
+  var erste = S.kerzen[0].time;
+  var m = d.trades.filter(function (t) { return t.coin === S.coin; }).map(function (t) {
+    var ts = Math.floor(Date.parse(t.zeit) / 1000 / sek) * sek;
+    var kauf = t.art === "Kauf";
+    return {time: ts + OFF, roh: ts, position: kauf ? "belowBar" : "aboveBar", color: kauf ? "#00e396" : "#ff4d6d", shape: kauf ? "arrowUp" : "arrowDown", text: kauf ? "KAUF" : "VERKAUF"};
+  }).filter(function (x) { return x.roh >= erste; }).sort(function (a, b) { return a.time - b.time; });
+  kSerie.setMarkers(m);
 }
 
-// Online (GitHub Pages) per fetch, lokal auf dem Mac (file://) per <script src="data.js">
-function holeDaten() {
-  if (location.protocol !== "file:") {
-    // Auf GitHub Pages direkt die neueste Datei aus dem Projekt lesen (schneller aktuell)
-    let url = "data.json";
-    if (location.hostname.endsWith(".github.io")) {
-      const user = location.hostname.split(".")[0];
-      const repo = location.pathname.split("/")[1] || "krypto-bot";
-      url = `https://raw.githubusercontent.com/${user}/${repo}/main/docs/data.json`;
-    }
-    const lade = u => fetch(u + "?t=" + Date.now(), {cache: "no-store"}).then(r => {
-      if (!r.ok) throw new Error("data.json nicht gefunden"); return r.json(); });
-    return lade(url).catch(() => lade("data.json"));
+function zeichneChart() {
+  kSerie.setData(S.kerzen.map(lokal));
+  eSchnell.setData(emaReihe(S.kerzen, 20));
+  eLangsam.setData(emaReihe(S.kerzen, 50));
+  setzeMarker();
+  var n = S.kerzen.length;
+  chart.timeScale().setVisibleLogicalRange({from: Math.max(0, n - 120), to: n + 4});
+}
+
+function ladeChart() {
+  var c = S.coin, iv = S.iv;
+  fetch("https://api.kraken.com/0/public/OHLC?pair=" + COINS[c].rest + "&interval=" + IV[iv])
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      if (c !== S.coin || iv !== S.iv) return;
+      var key = Object.keys(j.result).filter(function (k) { return k !== "last"; })[0];
+      S.kerzen = j.result[key].map(function (k) { return {time: +k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4]}; });
+      zeichneChart();
+    })
+    .catch(function () { setTimeout(ladeChart, 5000); });
+}
+
+function liveKerze(p) {
+  var cs = S.kerzen; if (!cs.length) return;
+  var sek = IV[S.iv] * 60, start = Math.floor(Date.now() / 1000 / sek) * sek, last = cs[cs.length - 1];
+  if (start > last.time) { cs.push({time: start, open: last.close, high: Math.max(last.close, p), low: Math.min(last.close, p), close: p}); }
+  else { last.close = p; last.high = Math.max(last.high, p); last.low = Math.min(last.low, p); }
+  kSerie.update(lokal(cs[cs.length - 1]));
+  var s = emaReihe(cs, 20), l = emaReihe(cs, 50);
+  eSchnell.update(s[s.length - 1]); eLangsam.update(l[l.length - 1]);
+}
+
+/* ---------- Live-Kurse ---------- */
+function neuerPreis(c, p, chg) {
+  var alt = S.px[c];
+  S.px[c] = p; if (chg !== undefined) S.chg[c] = chg;
+  var r = alt === undefined || p === alt ? 0 : (p > alt ? 1 : -1);
+  var el = $("p_" + c);
+  el.textContent = eur(p);
+  if (r) { farbe(el, r); blitz(el, r); }
+  var ce = $("c_" + c);
+  ce.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " % (24h)"; farbe(ce, S.chg[c]);
+  if (c === S.coin) {
+    var b = $("bigpx");
+    b.textContent = eur(p);
+    if (r) { farbe(b, r); blitz(b, r); }
+    var bc = $("bigchg");
+    bc.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " % in 24 Stunden"; farbe(bc, S.chg[c]);
+    liveKerze(p);
   }
-  return new Promise((ok, fehler) => {
-    const alt = document.getElementById("datajs"); if (alt) alt.remove();
-    const s = document.createElement("script");
-    s.id = "datajs"; s.src = "data.js?t=" + Date.now();
-    s.onload = () => window.BOT_DATA ? ok(window.BOT_DATA) : fehler(new Error("leer"));
-    s.onerror = () => fehler(new Error("data.js fehlt"));
-    document.body.appendChild(s);
+}
+
+function setzeLive() {
+  var l = $("live");
+  var an = S.wsOk;
+  l.classList.toggle("off", !an);
+  $("livetxt").textContent = an ? "LIVE" : "VERBINDE";
+}
+
+function verbinde() {
+  var ws;
+  try { ws = new WebSocket("wss://ws.kraken.com/v2"); } catch (e) { setTimeout(verbinde, 3000); return; }
+  S.ws = ws;
+  ws.onopen = function () {
+    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: ["BTC/EUR", "ETH/EUR"]}}));
+  };
+  ws.onmessage = function (e) {
+    var m = JSON.parse(e.data);
+    if (m.channel === "ticker" && m.data) {
+      if (!S.wsOk) { S.wsOk = true; setzeLive(); }
+      m.data.forEach(function (d) { neuerPreis(d.symbol === "BTC/EUR" ? "BTC" : "ETH", +d.last, +d.change_pct); });
+    }
+  };
+  ws.onclose = function () { S.wsOk = false; setzeLive(); setTimeout(verbinde, 3000); };
+  ws.onerror = function () { try { ws.close(); } catch (e) {} };
+}
+
+/* Ersatz, falls die Live-Verbindung mal hakt: jede Sekunde normal abfragen */
+var pollLaeuft = false;
+function poll() {
+  if (S.wsOk || pollLaeuft) return;
+  pollLaeuft = true;
+  fetch("https://api.kraken.com/0/public/Ticker?pair=XBTEUR,ETHEUR")
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      Object.keys(j.result).forEach(function (k) {
+        var t = j.result[k], p = +t.c[0], o = +t.o;
+        neuerPreis(k.indexOf("XBT") >= 0 ? "BTC" : "ETH", p, (p - o) / o * 100);
+      });
+    })
+    .catch(function () {})
+    .then(function () { pollLaeuft = false; });
+}
+
+/* ---------- Depot (vom Bot) ---------- */
+function datenUrl() {
+  if (location.hostname.slice(-10) === ".github.io") {
+    var user = location.hostname.split(".")[0], repo = location.pathname.split("/")[1] || "krypto-bot";
+    return "https://raw.githubusercontent.com/" + user + "/" + repo + "/main/docs/data.json";
+  }
+  return "data.json";
+}
+function holeDepot() {
+  if (location.protocol === "file:") {
+    return new Promise(function (ok, fehler) {
+      var a = $("datajs"); if (a) a.remove();
+      var s = document.createElement("script"); s.id = "datajs"; s.src = "data.js?t=" + Date.now();
+      s.onload = function () { window.BOT_DATA ? ok(window.BOT_DATA) : fehler(); };
+      s.onerror = fehler; document.body.appendChild(s);
+    });
+  }
+  var lade = function (u) { return fetch(u + "?t=" + Date.now(), {cache: "no-store"}).then(function (r) { if (!r.ok) throw 0; return r.json(); }); };
+  return lade(datenUrl()).catch(function () { return lade("data.json"); });
+}
+
+function ladeDepot() {
+  holeDepot().then(function (d) {
+    var neu = d.letzter_lauf !== S.letzterLauf;
+    S.depot = d; S.letzterLauf = d.letzter_lauf;
+    for (var n in d.coins) if (S.px[n] === undefined) neuerPreis(n, d.coins[n].preis, 0);
+    if (neu) { zeigeTrades(); setzeMarker(); zeigeSignal(); zeigeEquity(); }
+  }).catch(function () {
+    $("k_wert").textContent = "Noch keine Daten";
   });
 }
 
-async function laden() {
-  try {
-    const d = await holeDaten();
-    const plus = d.wert - d.start_kapital, proz = plus / d.start_kapital * 100;
-    document.getElementById("wert").textContent = fmt(d.wert);
-    const p = document.getElementById("plus");
-    p.textContent = `${vz(plus)}${fmt(plus)} (${vz(proz)}${proz.toFixed(2).replace(".", ",")} %)`;
-    p.className = "sub " + (plus >= 0 ? "pos" : "neg");
-    document.getElementById("seit").textContent = `Start: ${fmt(d.start_kapital)} am ${zeit(d.start)}`;
-
-    document.getElementById("chart").innerHTML = chart(d.verlauf);
-    const diff = d.wert - d.halten;
-    document.getElementById("vergleich").innerHTML =
-      `Nur halten wäre jetzt ${fmt(d.halten)} – der Bot ist <b class="${diff >= 0 ? 'pos' : 'neg'}">${vz(diff)}${fmt(diff)}</b> ${diff >= 0 ? 'besser' : 'schlechter'}.`;
-
-    document.getElementById("coins").innerHTML = Object.entries(d.coins).map(([n, c]) => {
-      const imCoin = c.menge > 0;
-      const wert = c.cash + c.menge * c.preis;
-      return `<div class="row"><div><b>${n}</b> <span class="muted">${fmt(c.preis)}</span><br>
-        <span class="muted">${imCoin ? "investiert" : "in Euro geparkt"} · ${fmt(wert)}</span></div>
-        <span class="pill ${c.signal === 'KAUFEN' ? 'buy' : 'sell'}">${c.signal === 'KAUFEN' ? 'Trend ↑' : 'Trend ↓'}</span></div>`;
-    }).join("");
-
-    const t = d.trades.slice(-15).reverse();
-    document.getElementById("trades").innerHTML = t.length ? t.map(tr =>
-      `<div class="row"><div><b class="${tr.art === 'Kauf' ? 'pos' : 'neg'}">${tr.art}</b> ${tr.coin}<br>
-        <span class="muted">${zeit(tr.zeit)} · Kurs ${fmt(tr.preis)}</span></div><span>${fmt(tr.betrag)}</span></div>`
-    ).join("") : '<div class="muted">Noch keine Trades. Der Bot wartet auf ein Signal.</div>';
-
-    const alter = (Date.now() - new Date(d.letzter_lauf)) / 36e5;
-    document.getElementById("lauf").textContent = "Letzter Bot-Lauf: " + zeit(d.letzter_lauf);
-    const w = document.getElementById("warn");
-    if (alter > 4) { w.style.display = "block";
-      w.textContent = `⚠️ Der Bot ist seit ${Math.floor(alter)} Stunden nicht gelaufen. Schau in GitHub unter „Actions“ nach.`; }
-    else w.style.display = "none";
-  } catch (e) {
-    document.getElementById("plus").textContent = "Noch keine Daten – ist der Bot schon einmal gelaufen?";
-  }
+function zeigeSignal() {
+  var d = S.depot; if (!d) return;
+  var c = d.coins[S.coin]; $("sigcoin").textContent = S.coin;
+  var kauf = c.signal === "KAUFEN";
+  var s = $("sig");
+  s.textContent = kauf ? "▲ AUFWÄRTSTREND" : "▼ ABWÄRTSTREND";
+  farbe(s, kauf ? 1 : -1);
+  $("sigtxt").textContent = kauf
+    ? "Die blaue Linie liegt über der orangen – der Bot ist dabei bzw. kauft beim nächsten Lauf."
+    : "Die blaue Linie liegt unter der orangen – der Bot bleibt in Euro und wartet.";
+  var p = S.px[S.coin] || c.preis, wert = c.cash + c.menge * p;
+  $("pos").innerHTML =
+    '<div class="row"><span class="muted">Status</span><b>' + (c.menge > 0 ? "investiert" : "in Euro geparkt") + '</b></div>' +
+    '<div class="row"><span class="muted">Wert</span><b class="num" id="poswert">' + eur(wert) + '</b></div>' +
+    '<div class="row"><span class="muted">Menge</span><span class="num">' + (c.menge > 0 ? c.menge.toLocaleString("de-DE", {maximumFractionDigits: 6}) + " " + S.coin : "–") + '</span></div>';
 }
-laden();
-setInterval(laden, 5 * 60 * 1000);
+
+function zeigeTrades() {
+  var d = S.depot, tb = $("trades");
+  var ids = d.trades.map(function (t) { return t.zeit + t.coin; });
+  var bekannt = S.tradeIds || ids;
+  var letzterKauf = {};
+  var zeilen = d.trades.map(function (t, i) {
+    var erg = "";
+    if (t.art === "Kauf") letzterKauf[t.coin] = t.betrag;
+    else if (letzterKauf[t.coin] !== undefined) {
+      var g = t.betrag - letzterKauf[t.coin];
+      erg = '<b class="num ' + (g >= 0 ? "up" : "down") + '">' + vz(g) + eur(g) + "</b>";
+    }
+    var neu = bekannt.indexOf(ids[i]) < 0 ? ' class="neu"' : "";
+    return "<tr" + neu + "><td class=\"num\">" + zeit(t.zeit) + "</td><td><b>" + t.coin + "</b></td><td><span class=\"tag " + (t.art === "Kauf" ? "k\">KAUF" : "v\">VERKAUF") + "</span></td><td class=\"num\">" + eur(t.preis) + "</td><td class=\"num\">" + eur(t.betrag) + "</td><td>" + (erg || '<span class="muted">–</span>') + "</td></tr>";
+  }).reverse();
+  S.tradeIds = ids;
+  tb.innerHTML = zeilen.length ? zeilen.join("") : '<tr><td colspan="6" class="muted">Noch keine Trades – der Bot wartet auf ein Kaufsignal.</td></tr>';
+  $("tcount").textContent = d.trades.length + " Trades";
+}
+
+function zeigeEquity() {
+  var d = S.depot; if (!d) return;
+  var bot = [], halt = [], zuletzt = 0;
+  d.verlauf.forEach(function (v) {
+    var t = Math.floor(Date.parse(v.zeit) / 1000) + OFF;
+    if (t <= zuletzt) return; zuletzt = t;
+    bot.push({time: t, value: v.wert}); halt.push({time: t, value: v.halten});
+  });
+  var w = liveWerte(), jetzt = Math.floor(Date.now() / 1000) + OFF;
+  if (w && jetzt > zuletzt) { bot.push({time: jetzt, value: w.wert}); halt.push({time: jetzt, value: w.halten}); }
+  eqBot.setData(bot); eqHalten.setData(halt);
+}
+
+function liveWerte() {
+  var d = S.depot; if (!d) return null;
+  var namen = Object.keys(d.coins), anteil = d.start_kapital / namen.length, wert = 0, halten = 0;
+  namen.forEach(function (n) {
+    var c = d.coins[n], p = S.px[n] || c.preis;
+    wert += c.cash + c.menge * p; halten += anteil * p / c.startpreis;
+  });
+  return {wert: wert, halten: halten, plus: wert - d.start_kapital};
+}
+
+/* ---------- jede Sekunde ---------- */
+function setzeKpi(id, text, wert, vergleich) {
+  var el = $(id), alt = S.alt[id];
+  el.textContent = text; farbe(el, vergleich);
+  if (alt !== undefined && Math.abs(wert - alt) >= 0.005) blitz(el, wert > alt ? 1 : -1);
+  S.alt[id] = wert;
+}
+
+function sekunde() {
+  var jetzt = new Date();
+  $("uhr").textContent = zz(jetzt.getHours()) + ":" + zz(jetzt.getMinutes()) + ":" + zz(jetzt.getSeconds());
+  var ziel = new Date(jetzt); ziel.setUTCMinutes(7, 0, 0);
+  if (ziel <= jetzt) ziel.setUTCHours(ziel.getUTCHours() + 1);
+  var rest = Math.floor((ziel - jetzt) / 1000);
+  $("k_count").textContent = zz(Math.floor(rest / 60)) + ":" + zz(rest % 60);
+  poll();
+  var d = S.depot, w = liveWerte(); if (!w) return;
+  setzeKpi("k_wert", eur(w.wert), w.wert, w.plus);
+  var proz = w.plus / d.start_kapital * 100;
+  setzeKpi("k_plus", vz(w.plus) + eur(w.plus), w.plus, w.plus);
+  var kp = $("k_proz"); kp.textContent = vz(proz) + zahl(proz) + " % seit Start"; farbe(kp, proz);
+  var diff = w.wert - w.halten;
+  setzeKpi("k_diff", vz(diff) + eur(diff), diff, diff);
+  $("k_halten").textContent = "Nur halten: " + eur(w.halten);
+  $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start);
+  $("k_trades").textContent = "Letzter Lauf: " + zeit(d.letzter_lauf);
+  var pw = $("poswert"), c = d.coins[S.coin];
+  if (pw) pw.textContent = eur(c.cash + c.menge * (S.px[S.coin] || c.preis));
+  var alter = (Date.now() - Date.parse(d.letzter_lauf)) / 36e5, wa = $("warn");
+  if (alter > 3) { wa.style.display = "block"; wa.textContent = "⚠️ Der Bot ist seit " + Math.floor(alter) + " Stunden nicht gelaufen. Schau bei GitHub unter „Actions“ nach."; }
+  else wa.style.display = "none";
+}
+
+/* ---------- Bedienung ---------- */
+Object.keys(IV).forEach(function (k) {
+  var b = document.createElement("button");
+  b.className = "tab" + (k === S.iv ? " on" : ""); b.textContent = k;
+  b.onclick = function () {
+    S.iv = k;
+    document.querySelectorAll("#ivtabs .tab").forEach(function (x) { x.classList.toggle("on", x === b); });
+    ladeChart();
+  };
+  $("ivtabs").appendChild(b);
+});
+document.querySelectorAll(".coin").forEach(function (el) {
+  el.onclick = function () {
+    S.coin = el.getAttribute("data-c");
+    document.querySelectorAll(".coin").forEach(function (x) { x.classList.toggle("on", x === el); });
+    $("pair").textContent = S.coin + " / EUR";
+    var b = $("bigpx"); b.textContent = S.px[S.coin] ? eur(S.px[S.coin]) : "–"; b.classList.remove("up", "down");
+    S.kerzen = []; ladeChart(); zeigeSignal();
+  };
+});
+document.addEventListener("visibilitychange", function () {
+  if (document.visibilityState === "visible") {
+    if (!S.ws || S.ws.readyState > 1) verbinde();
+    ladeChart(); ladeDepot();
+  }
+});
+
+verbinde();
+ladeChart();
+ladeDepot();
+setInterval(sekunde, 1000);
+setInterval(ladeDepot, 30000);
+setInterval(zeigeEquity, 5000);
+sekunde();
 </script>
 </body>
 </html>

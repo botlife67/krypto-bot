@@ -117,6 +117,8 @@
   function zeigeMarkt() {
     var d = S.daten && S.daten.eigen, m = d && d.markt;
     if (!m || !m.liste) return;
+    var mk = S.daten.kopie && S.daten.kopie.markt_konsens;   // aktuelle Positionen der Top-Trader
+    if (mk) m.liste.forEach(function (z) { z.konsens = mk[z.sym] || {long: 0, short: 0}; });
     $("mk_info").textContent = "Stand: " + zeit(m.zeit) + " · wird täglich neu berechnet";
     var empf = m.liste.filter(function (z) { return z.sym === m.empfehlung; })[0];
     $("mk_empf").innerHTML = empf

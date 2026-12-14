@@ -1,0 +1,36 @@
+{
+ "start": "2026-12-14T20:57:38.948950+00:00",
+ "start_kapital": 1000.0,
+ "coins": {
+  "BTC": {
+   "cash": 500.0,
+   "menge": 0.0,
+   "startpreis": 43558.3,
+   "preis": 43558.3,
+   "ema_schnell": 43722.22,
+   "ema_langsam": 43962.08,
+   "signal": "VERKAUFEN"
+  },
+  "ETH": {
+   "cash": 500.0,
+   "menge": 0.0,
+   "startpreis": 1346.72,
+   "preis": 1346.72,
+   "ema_schnell": 1355.56,
+   "ema_langsam": 1359.52,
+   "signal": "VERKAUFEN"
+  }
+ },
+ "trades": [],
+ "verlauf": [
+  {
+   "zeit": "2026-12-14T20:57:38.635657+00:00",
+   "wert": 1000.0,
+   "halten": 1000.0
+  }
+ ],
+ "letzte_tagesbilanz": "2026-12-14",
+ "wert": 1000.0,
+ "halten": 1000.0,
+ "letzter_lauf": "2026-12-14T20:57:38.635657+00:00"
+}

@@ -3,13 +3,14 @@ Krypto-Spielgeld-Bot  (Long + Short mit Hebel)
 ==============================================
 Handelt NUR mit virtuellem Geld. Es wird nie echtes Geld bewegt.
 
-Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn jede Stunde):
-  1. Stundenkerzen von Kraken holen (öffentliche Kursdaten, ohne Konto)
+Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn alle 15 Minuten):
+  1. Kerzen von Kraken holen, für 3 Charts: 15 Min, 1 Std, 4 Std
   2. Prüfen, ob eine offene Position seit dem letzten Lauf liquidiert wurde
-  3. Trend berechnen mit zwei gleitenden Durchschnitten (EMA 20 / EMA 50)
-       - Aufwärtstrend  -> LONG  (wettet auf steigende Kurse)
-       - Abwärtstrend   -> SHORT (wettet auf fallende Kurse)
-  4. Dreht der Trend: alte Position schließen, neue eröffnen
+  3. Trend in jedem Chart: schneller Durchschnitt (EMA 20) über/unter langsamem (EMA 50)
+  4. Einstieg nur, wenn genug Charts dasselbe sagen (Standard: alle 3)
+       - alle aufwärts -> LONG  (wettet auf steigende Kurse)
+       - alle abwärts  -> SHORT (wettet auf fallende Kurse)
+     Ausstieg, sobald die Mehrheit der Charts gegen die Position zeigt
   5. Depot in docs/data.json speichern (das liest die App)
   6. Push-Nachricht aufs iPhone (App "ntfy")
 """
@@ -18,6 +19,7 @@ import json
 import math
 import os
 import random
+import time
 import urllib.request
 from datetime import datetime, timezone
 
@@ -30,8 +32,10 @@ COINS = {                        # Name -> Kraken-Handelspaar
 }
 HEBEL = 2                        # 1 = ohne Hebel, 2 = doppelt, 5 = fünffach ...
 SHORT_ERLAUBT = True             # False = im Abwärtstrend nur warten statt shorten
-EMA_SCHNELL = 20                 # Stunden
-EMA_LANGSAM = 50                 # Stunden
+ZEITRAHMEN = {"15m": 15, "1h": 60, "4h": 240}   # Charts, auf die der Bot schaut (Minuten)
+EINSTIEG_STIMMEN = 3             # so viele Charts müssen einig sein (3 = alle, 2 = Mehrheit)
+EMA_SCHNELL = 20                 # Kerzen
+EMA_LANGSAM = 50                 # Kerzen
 GEBUEHR = 0.0026                 # 0,26 % auf die Positionsgröße, beim Öffnen und Schließen
 HALTEKOSTEN_PRO_STUNDE = 0.00005 # 0,005 %/Std. (= 0,02 % alle 4 Std.) bei Hebel oder Short
 RESTMARGE = 0.10                 # Liquidation, wenn nur noch 10 % vom Einsatz übrig sind
@@ -47,11 +51,12 @@ def jetzt():
     return datetime.now(timezone.utc)
 
 
-def hole_kerzen(paar):
-    """Stundenkerzen (alt -> neu). Die letzte Kerze läuft noch (= aktueller Kurs)."""
+def hole_kerzen(paar, minuten):
+    """Kerzen (alt -> neu). Die letzte Kerze läuft noch (= aktueller Kurs)."""
     if TESTDATEN:
-        return testkerzen(paar)
-    url = f"https://api.kraken.com/0/public/OHLC?pair={paar}&interval=60"
+        return testkerzen(paar, minuten)
+    time.sleep(0.4)  # Kraken nicht überlasten
+    url = f"https://api.kraken.com/0/public/OHLC?pair={paar}&interval={minuten}"
     req = urllib.request.Request(url, headers={"User-Agent": "spielgeld-bot"})
     with urllib.request.urlopen(req, timeout=20) as r:
         daten = json.load(r)
@@ -63,16 +68,17 @@ def hole_kerzen(paar):
             for k in ergebnis[key]]
 
 
-def testkerzen(paar):
+def testkerzen(paar, minuten):
     """Zufällige Kurse für lokale Tests."""
-    rnd = random.Random(paar + jetzt().strftime("%Y%m%d%H"))
+    rnd = random.Random(paar + str(minuten) + jetzt().strftime("%Y%m%d%H%M"))
     preis = {"XBTEUR": 60000.0, "ETHEUR": 3000.0}.get(paar, 0.5)
-    start = int(jetzt().timestamp()) // 3600 * 3600 - 299 * 3600
+    sek = minuten * 60
+    start = int(jetzt().timestamp()) // sek * sek - 299 * sek
     out = []
     for i in range(300):
         alt = preis
-        preis *= math.exp(rnd.gauss(0, 0.01))
-        out.append({"t": start + i * 3600, "h": max(alt, preis) * 1.004,
+        preis *= math.exp(rnd.gauss(0, 0.004 * math.sqrt(minuten / 15)))
+        out.append({"t": start + i * sek, "h": max(alt, preis) * 1.002,
                     "l": min(alt, preis) * 0.996, "c": round(preis, 6)})
     return out
 
@@ -175,8 +181,9 @@ def euro(x):
 def main():
     zeit = jetzt()
     ts = int(zeit.timestamp())
-    kerzen = {n: hole_kerzen(p) for n, p in COINS.items()}
-    preise = {n: k[-1]["c"] for n, k in kerzen.items()}
+    kerzen = {n: {tf: hole_kerzen(p, m) for tf, m in ZEITRAHMEN.items()} for n, p in COINS.items()}
+    kurz = min(ZEITRAHMEN, key=ZEITRAHMEN.get)        # kleinster Chart für Kurs + Liquidation
+    preise = {n: k[kurz][-1]["c"] for n, k in kerzen.items()}
 
     depot = lade_depot(preise)
     meldungen, alarm = [], False
@@ -188,7 +195,8 @@ def main():
             t["ergebnis"] = round(ergebnis, 2)
         depot["trades"].append(t)
 
-    for name, k in kerzen.items():
+    for name, alle in kerzen.items():
+        k = alle[kurz]
         c = depot["coins"][name]
         preis = preise[name]
         pos = c["pos"]
@@ -199,7 +207,8 @@ def main():
             if pos["hebel"] > 1 or pos["richtung"] == "SHORT":
                 pos["marge"] -= pos["menge"] * pos["einstieg"] * HALTEKOSTEN_PRO_STUNDE * stunden
             if pos["liq"]:
-                seit = pos["geprueft"] // 3600 * 3600
+                sek = ZEITRAHMEN[kurz] * 60
+                seit = pos["geprueft"] // sek * sek
                 zeitraum = [x for x in k if x["t"] >= seit]
                 getroffen = (min(x["l"] for x in zeitraum) <= pos["liq"]) if pos["richtung"] == "LONG" \
                     else (max(x["h"] for x in zeitraum) >= pos["liq"])
@@ -213,13 +222,25 @@ def main():
             if pos:
                 pos["geprueft"] = ts
 
-        # 2. Trend
-        schluss = [x["c"] for x in k[:-1]][-EMA_LANGSAM * 4:]
-        schnell, langsam = ema(schluss, EMA_SCHNELL), ema(schluss, EMA_LANGSAM)
-        ziel = "LONG" if schnell > langsam else ("SHORT" if SHORT_ERLAUBT else None)
+        # 2. Trend in jedem Chart
+        trends = {}
+        for tf, kk in alle.items():
+            schluss = [x["c"] for x in kk[:-1]][-EMA_LANGSAM * 4:]
+            trends[tf] = ema(schluss, EMA_SCHNELL) > ema(schluss, EMA_LANGSAM)
+        auf = sum(trends.values())
+        ab = len(trends) - auf
+        mehrheit = len(trends) // 2 + 1
+        if auf >= EINSTIEG_STIMMEN:
+            ziel = "LONG"
+        elif ab >= EINSTIEG_STIMMEN and SHORT_ERLAUBT:
+            ziel = "SHORT"
+        else:
+            ziel = None
 
-        # 3. Handeln, wenn sich die Richtung ändert
-        if pos and pos["richtung"] != ziel:
+        # 3. Ausstieg, wenn die Mehrheit der Charts gegen die Position zeigt
+        gegen = pos and ((pos["richtung"] == "LONG" and ab >= mehrheit) or
+                         (pos["richtung"] == "SHORT" and auf >= mehrheit))
+        if gegen:
             erloes, erg = schliessen(c, preis)
             trade(name, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
             meldungen.append(f"⚪ {name} {pos['richtung']} geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}")
@@ -230,8 +251,10 @@ def main():
             pfeil = "🟢" if ziel == "LONG" else "🔴"
             meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} bei {euro(preis)}")
 
-        c.update({"preis": preis, "ema_schnell": round(schnell, 6), "ema_langsam": round(langsam, 6),
-                  "signal": "KAUFEN" if schnell > langsam else "VERKAUFEN",
+        for alt in ("ema_schnell", "ema_langsam"):
+            c.pop(alt, None)
+        c.update({"preis": preis, "trends": trends, "stimmen": auf,
+                  "signal": "KAUFEN" if auf > ab else "VERKAUFEN",
                   "pleite": c["cash"] <= 1 and not c["pos"]})
 
     # Gesamtwert und Vergleich "einfach nur halten"
@@ -240,10 +263,11 @@ def main():
     halten = sum(anteil * preise[n] / c["startpreis"] for n, c in depot["coins"].items())
 
     depot["verlauf"].append({"zeit": zeit.isoformat(), "wert": round(wert, 2), "halten": round(halten, 2)})
-    depot["verlauf"] = depot["verlauf"][-3000:]     # ca. 4 Monate stündlich
+    depot["verlauf"] = depot["verlauf"][-3500:]     # ca. 5 Wochen alle 15 Minuten
     depot["trades"] = depot["trades"][-300:]
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
-                  "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE})
+                  "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
+                  "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": EINSTIEG_STIMMEN})
 
     plus = wert - depot["start_kapital"]
     if meldungen:
@@ -259,7 +283,7 @@ def main():
 
     os.makedirs(os.path.dirname(DATEI), exist_ok=True)
     with open(DATEI, "w", encoding="utf-8") as f:
-        json.dump(depot, f, ensure_ascii=False, indent=1)
+        json.dump(depot, f, ensure_ascii=False, separators=(",", ":"))
     # Zusätzlich als data.js, damit die Anzeige auch direkt vom Mac (ohne Server) lädt
     with open(DATEI[:-5] + ".js", "w", encoding="utf-8") as f:
         f.write("window.BOT_DATA = " + json.dumps(depot, ensure_ascii=False) + ";")

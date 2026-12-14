@@ -12,64 +12,101 @@
 <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%2307090f'/%3E%3Cpolyline points='15,70 35,55 50,62 70,35 85,28' fill='none' stroke='%2300e396' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@4.2.3/dist/lightweight-charts.standalone.production.js"></script>
 <style>
-:root{--bg:#07090f;--card:#0d121c;--card2:#121a28;--line:#1e2738;--text:#e8edf5;--muted:#7d8799;--up:#00e396;--down:#ff4d6d;--blue:#3b82f6;--orange:#f59e0b}
+:root{--bg:#07090f;--card:#0d121c;--card2:#121a28;--line:#1e2738;--text:#e8edf5;--muted:#7d8799;--up:#00e396;--down:#ff4d6d;--blue:#3b82f6;--orange:#f59e0b;--gap:clamp(8px,1vw,12px)}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
-body{padding:calc(env(safe-area-inset-top) + 12px) 14px calc(env(safe-area-inset-bottom) + 24px);background:radial-gradient(1100px 520px at 50% -180px,#11203d 0%,var(--bg) 62%) fixed}
-.wrap{max-width:1200px;margin:0 auto}
+html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+body{padding:calc(env(safe-area-inset-top) + 12px) max(12px,env(safe-area-inset-right)) calc(env(safe-area-inset-bottom) + 24px) max(12px,env(safe-area-inset-left));background:radial-gradient(1100px 520px at 50% -180px,#11203d 0%,var(--bg) 62%) fixed}
+.wrap{max-width:1560px;margin:0 auto}
 .num{font-variant-numeric:tabular-nums}
 .up{color:var(--up)!important}.down{color:var(--down)!important}.muted{color:var(--muted)}
-header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.logo{font-weight:900;letter-spacing:2px;font-size:19px}.logo b{color:var(--up)}
-.right{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.5px;padding:5px 10px;border-radius:99px;border:1px solid}
+header{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:var(--gap)}
+.logo{font-weight:900;letter-spacing:2px;font-size:clamp(16px,1.6vw,20px)}.logo b{color:var(--up)}
+.right{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pill{display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:800;letter-spacing:.5px;padding:5px 10px;border-radius:99px;border:1px solid;white-space:nowrap}
 .live{color:var(--up);background:rgba(0,227,150,.08);border-color:rgba(0,227,150,.35)}
 .live.off{color:var(--down);background:rgba(255,77,109,.08);border-color:rgba(255,77,109,.35)}
 .live i{width:8px;height:8px;border-radius:50%;background:currentColor;animation:puls 1.3s infinite}
 @keyframes puls{0%{box-shadow:0 0 0 0 currentColor}70%{box-shadow:0 0 0 8px transparent}100%{box-shadow:0 0 0 0 transparent}}
 .spiel{color:#f7c948;background:rgba(247,201,72,.08);border-color:rgba(247,201,72,.35)}
-.clock{font-size:13px;color:var(--muted);font-weight:600}
-.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:14px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.hebel{color:#c4b5fd;background:rgba(139,92,246,.1);border-color:rgba(139,92,246,.4)}
+.clock{font-size:13px;color:var(--muted);font-weight:700}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:18px;padding:clamp(10px,1.2vw,16px);box-shadow:0 10px 30px rgba(0,0,0,.25);min-width:0}
 .lbl{font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);font-weight:800}
-.kpis{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
-.kv{font-size:27px;font-weight:900;margin-top:4px;letter-spacing:-.5px;border-radius:8px;transition:color .25s}
-.ks{font-size:13px;margin-top:2px;color:var(--muted);font-weight:600}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:var(--gap)}
+.kv{font-size:clamp(19px,2.1vw,30px);font-weight:900;margin-top:4px;letter-spacing:-.5px;border-radius:8px;transition:color .25s;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ks{font-size:clamp(11px,1vw,13px);margin-top:2px;color:var(--muted);font-weight:600}
 .fu{animation:fu .9s}.fd{animation:fd .9s}
 @keyframes fu{0%{background:rgba(0,227,150,.28)}100%{background:transparent}}
 @keyframes fd{0%{background:rgba(255,77,109,.28)}100%{background:transparent}}
-.warn{display:none;margin-top:10px;background:rgba(255,77,109,.1);border:1px solid rgba(255,77,109,.35);color:#ffb3c0;border-radius:14px;padding:10px 12px;font-size:14px}
-.main{display:grid;grid-template-columns:1fr 290px;gap:10px;margin-top:10px}
+.warn{display:none;margin-top:var(--gap);background:rgba(255,77,109,.1);border:1px solid rgba(255,77,109,.35);color:#ffb3c0;border-radius:14px;padding:10px 12px;font-size:14px}
+.main{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,22vw,340px);gap:var(--gap);margin-top:var(--gap)}
 .ch{display:flex;align-items:flex-end;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 .pair{font-size:14px;font-weight:800;color:var(--muted)}
-.big{font-size:38px;font-weight:900;letter-spacing:-1px;padding:0 6px;margin-left:-6px;border-radius:10px;line-height:1.15}
-.tabs{display:flex;gap:6px;flex-wrap:wrap}
-.tab{background:rgba(7,9,15,.6);border:1px solid var(--line);color:var(--muted);padding:7px 11px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit}
+.big{font-size:clamp(26px,3.2vw,44px);font-weight:900;letter-spacing:-1px;padding:0 6px;margin-left:-6px;border-radius:10px;line-height:1.15}
+.tabs{display:flex;gap:6px;overflow-x:auto;-webkit-overflow-scrolling:touch;max-width:100%}
+.tab{background:rgba(7,9,15,.6);border:1px solid var(--line);color:var(--muted);padding:7px 11px;border-radius:10px;font-weight:800;font-size:13px;cursor:pointer;font-family:inherit;flex:0 0 auto}
 .tab.on{color:var(--text);border-color:var(--blue);background:rgba(59,130,246,.16)}
-#chart{height:450px;position:relative}
-.leg{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
+#chart{height:clamp(300px,56vh,680px);position:relative}
+.leg{display:flex;gap:12px;font-size:12px;color:var(--muted);margin-top:8px;flex-wrap:wrap}
 .leg span:before{content:"";display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle;background:var(--c)}
-.side{display:flex;flex-direction:column;gap:10px}
-.coin{display:flex;justify-content:space-between;align-items:center;padding:10px;border-radius:12px;border:1px solid var(--line);cursor:pointer;margin-top:8px;background:rgba(7,9,15,.4)}
+.side{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+.coins{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+.coin{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px;border-radius:12px;border:1px solid var(--line);cursor:pointer;background:rgba(7,9,15,.4)}
 .coin.on{border-color:var(--blue);background:rgba(59,130,246,.12)}
 .coin b{font-size:15px}.coin .p{font-weight:800;text-align:right;border-radius:6px;padding:0 4px}
-.row{display:flex;justify-content:space-between;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
+.dots{font-size:11px;letter-spacing:1px;margin-top:2px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-top:1px solid var(--line);font-size:14px}
 .row:first-of-type{border-top:0}
-.sig{font-size:20px;font-weight:900;margin:6px 0 2px}
-.count{font-size:30px;font-weight:900;letter-spacing:-.5px;margin-top:4px}
-#equity{height:220px}
+.sig{font-size:15px;font-weight:900;margin:6px 0 2px}
+.posbadge{display:inline-block;font-size:18px;font-weight:900;padding:4px 12px;border-radius:10px;margin:8px 0 4px;letter-spacing:.5px}
+.posbadge.L{background:rgba(0,227,150,.14);color:var(--up)}.posbadge.S{background:rgba(255,77,109,.14);color:var(--down)}.posbadge.N{background:rgba(125,135,153,.14);color:var(--muted)}.posbadge.X{background:rgba(245,158,11,.16);color:var(--orange)}
+.tfs{display:flex;gap:5px;flex-wrap:wrap;margin:8px 0 4px}
+.tf{font-size:12px;font-weight:900;padding:4px 8px;border-radius:8px;background:rgba(125,135,153,.14);color:var(--muted)}
+.tf.a{background:rgba(0,227,150,.14);color:var(--up)}.tf.b{background:rgba(255,77,109,.14);color:var(--down)}
+.multi{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gap);margin-top:var(--gap)}
+.mini{cursor:pointer;transition:border-color .2s}
+.mini.on{border-color:var(--blue)}
+.mini .mh{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.mini .mp{font-size:clamp(16px,1.5vw,20px);font-weight:900;border-radius:6px;padding:0 4px}
+.mini .mc{height:clamp(130px,16vh,200px);margin-top:6px}
+.mb{font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px}
+#equity{height:clamp(170px,24vh,280px)}
 .tw{overflow-x:auto}
-table{width:100%;border-collapse:collapse;font-size:14px;min-width:560px}
-th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);padding:8px 6px;border-bottom:1px solid var(--line)}
-td{padding:9px 6px;border-bottom:1px solid rgba(30,39,56,.6)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;color:var(--muted);padding:8px 6px;border-bottom:1px solid var(--line);white-space:nowrap}
+td{padding:9px 6px;border-bottom:1px solid rgba(30,39,56,.6);white-space:nowrap}
 tr.neu td{animation:fu 2.5s}
 .tag{font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px}
 .tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}.tag.z{background:rgba(125,135,153,.16);color:#c3cad6}.tag.l{background:rgba(245,158,11,.18);color:var(--orange)}
-.hebel{color:#c4b5fd;background:rgba(139,92,246,.1);border-color:rgba(139,92,246,.4)}
-.posbadge{display:inline-block;font-size:18px;font-weight:900;padding:4px 12px;border-radius:10px;margin:8px 0 4px;letter-spacing:.5px}
-.posbadge.L{background:rgba(0,227,150,.14);color:var(--up)}.posbadge.S{background:rgba(255,77,109,.14);color:var(--down)}.posbadge.N{background:rgba(125,135,153,.14);color:var(--muted)}.posbadge.X{background:rgba(245,158,11,.16);color:var(--orange)}
 .foot{text-align:center;font-size:12px;color:var(--muted);margin-top:14px}
-.mt{margin-top:10px}
-@media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.main{grid-template-columns:1fr}#chart{height:340px}.kv{font-size:22px}.big{font-size:30px}}
+.mt{margin-top:var(--gap)}
+/* Tablet */
+@media (max-width:1100px){.mini .mc{height:120px}}
+@media (max-width:900px){
+  .main{grid-template-columns:1fr}
+  .side{display:grid;grid-template-columns:1fr 1fr}
+  .kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+/* Handy */
+@media (max-width:640px){
+  .side{grid-template-columns:1fr}
+  .coins{display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
+  .coin{flex-direction:column;align-items:flex-start;padding:8px}
+  .coin .p{text-align:left;padding:0;font-size:13px}
+  .coin .ks{text-align:left!important}
+  .multi{grid-template-columns:1fr}
+  .mini .mc{height:140px}
+  .clock{display:none}
+  .pill{font-size:10px;padding:4px 8px}
+  table,thead,tbody,tr,td{display:block}
+  thead{display:none}
+  tr{border:1px solid var(--line);border-radius:12px;margin-bottom:8px;padding:6px 10px}
+  td{display:flex;justify-content:space-between;border:0;padding:4px 0;white-space:normal}
+  td:before{content:attr(data-l);color:var(--muted);font-size:12px;font-weight:700}
+  td[colspan]:before{content:none}
+}
+/* Handy quer */
+@media (max-height:500px) and (orientation:landscape){#chart{height:260px}.mini .mc{height:110px}}
 </style>
 </head>
 <body>
@@ -85,7 +122,7 @@ tr.neu td{animation:fu 2.5s}
   </header>
 
   <div class="kpis">
-    <div class="card"><div class="lbl">Depotwert</div><div class="kv num" id="k_wert">&ndash;</div><div class="ks num" id="k_start">Start: 1.000,00 &euro;</div></div>
+    <div class="card"><div class="lbl">Depotwert</div><div class="kv num" id="k_wert">&ndash;</div><div class="ks num" id="k_start">&ndash;</div></div>
     <div class="card"><div class="lbl">Gewinn / Verlust</div><div class="kv num" id="k_plus">&ndash;</div><div class="ks num" id="k_proz">&ndash;</div></div>
     <div class="card"><div class="lbl">Bot vs. nur halten</div><div class="kv num" id="k_diff">&ndash;</div><div class="ks num" id="k_halten">&ndash;</div></div>
     <div class="card"><div class="lbl">N&auml;chster Bot-Lauf</div><div class="kv num" id="k_count">--:--</div><div class="ks num" id="k_trades">&ndash;</div></div>
@@ -115,19 +152,20 @@ tr.neu td{animation:fu 2.5s}
     <div class="side">
       <div class="card">
         <div class="lbl">Live-Kurse</div>
-        <div class="coin on" data-c="BTC"><div><b>BTC</b><div class="ks">Bitcoin</div></div><div><div class="p num" id="p_BTC">&ndash;</div><div class="ks num" id="c_BTC" style="text-align:right">&ndash;</div></div></div>
-        <div class="coin" data-c="ETH"><div><b>ETH</b><div class="ks">Ethereum</div></div><div><div class="p num" id="p_ETH">&ndash;</div><div class="ks num" id="c_ETH" style="text-align:right">&ndash;</div></div></div>
-        <div class="coin" data-c="XRP"><div><b>XRP</b><div class="ks">Ripple</div></div><div><div class="p num" id="p_XRP">&ndash;</div><div class="ks num" id="c_XRP" style="text-align:right">&ndash;</div></div></div>
+        <div class="coins" id="coins"></div>
       </div>
       <div class="card">
         <div class="lbl">Bot-Position <span id="sigcoin">BTC</span></div>
         <div class="posbadge N" id="badge">&ndash;</div>
-        <div class="sig" id="sig" style="font-size:15px">&ndash;</div>
+        <div class="tfs" id="tfs"></div>
+        <div class="sig" id="sig">&ndash;</div>
         <div class="ks" id="sigtxt">&ndash;</div>
         <div class="mt" id="pos"></div>
       </div>
     </div>
   </div>
+
+  <div class="multi" id="multi"></div>
 
   <div class="card mt">
     <div class="ch"><div class="lbl">Depot-Verlauf</div><div class="leg" style="margin:0"><span style="--c:#3b82f6">Bot</span><span style="--c:#7d8799">Nur halten</span></div></div>
@@ -138,16 +176,18 @@ tr.neu td{animation:fu 2.5s}
     <div class="ch"><div class="lbl">Alle K&auml;ufe &amp; Verk&auml;ufe</div><div class="ks num" id="tcount"></div></div>
     <div class="tw"><table>
       <thead><tr><th>Zeit</th><th>Coin</th><th>Aktion</th><th>Hebel</th><th>Kurs</th><th>Betrag</th><th>Ergebnis</th></tr></thead>
-      <tbody id="trades"><tr><td colspan="7" class="muted">Noch keine Trades &ndash; beim n&auml;chsten Bot-Lauf er&ouml;ffnet er seine Positionen.</td></tr></tbody>
+      <tbody id="trades"><tr><td colspan="7" class="muted">Noch keine Trades.</td></tr></tbody>
     </table></div>
   </div>
 
-  <div class="foot" id="foot">Kurse live von Kraken &middot; der Bot handelt st&uuml;ndlich Long &amp; Short mit Hebel &middot; nur Spielgeld, kein echtes Geld</div>
+  <div class="foot">Kurse live von Kraken &middot; der Bot pr&uuml;ft alle 15 Minuten 3 Charts und handelt Long &amp; Short mit Hebel &middot; nur Spielgeld, kein echtes Geld</div>
 </div>
 
 <script>
-var COINS = {BTC: {rest: "XBTEUR", ws: "BTC/EUR"}, ETH: {rest: "ETHEUR", ws: "ETH/EUR"}, XRP: {rest: "XRPEUR", ws: "XRP/EUR"}};
+var COINS = {BTC: {rest: "XBTEUR", name: "Bitcoin"}, ETH: {rest: "ETHEUR", name: "Ethereum"}, XRP: {rest: "XRPEUR", name: "Ripple"}};
+var NAMEN = Object.keys(COINS);
 var IV = {"1m": 1, "15m": 15, "1h": 60, "4h": 240, "1D": 1440};
+var LAEUFE = [2, 17, 32, 47];
 var OFF = -new Date().getTimezoneOffset() * 60;
 var S = {coin: "BTC", iv: "1h", depot: null, px: {}, chg: {}, kerzen: [], wsOk: false, ws: null, letzterLauf: "", alt: {}, tradeIds: null, linien: []};
 var $ = function (id) { return document.getElementById(id); };
@@ -158,12 +198,20 @@ function stellen(p) { return p < 10 ? 4 : 2; }
 function kurs(p) { var d = stellen(p); return p.toLocaleString("de-DE", {style: "currency", currency: "EUR", minimumFractionDigits: d, maximumFractionDigits: d}); }
 function vz(n) { return n > 0 ? "+" : ""; }
 function farbe(el, n) { el.classList.toggle("up", n > 0); el.classList.toggle("down", n < 0); }
-function blitz(el, richtung) {
-  el.classList.remove("fu", "fd"); void el.offsetWidth;
-  if (richtung) el.classList.add(richtung > 0 ? "fu" : "fd");
-}
+function blitz(el, r) { el.classList.remove("fu", "fd"); void el.offsetWidth; if (r) el.classList.add(r > 0 ? "fu" : "fd"); }
 function zeit(s) { return new Date(s).toLocaleString("de-DE", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"}); }
 function zz(n) { return (n < 10 ? "0" : "") + n; }
+function format(p) { var st = stellen(p); return {type: "price", precision: st, minMove: +Math.pow(10, -st).toFixed(st)}; }
+
+/* ---------- Grundgeruest ---------- */
+NAMEN.forEach(function (n) {
+  $("coins").insertAdjacentHTML("beforeend",
+    '<div class="coin' + (n === S.coin ? " on" : "") + '" data-c="' + n + '"><div><b>' + n + '</b><div class="ks">' + COINS[n].name + '</div><div class="dots" id="d_' + n + '"></div></div>' +
+    '<div><div class="p num" id="p_' + n + '">-</div><div class="ks num" id="c_' + n + '" style="text-align:right">-</div></div></div>');
+  $("multi").insertAdjacentHTML("beforeend",
+    '<div class="card mini' + (n === S.coin ? " on" : "") + '" data-c="' + n + '"><div class="mh"><div><span class="lbl">' + n + ' &middot; 1h</span> <span class="mb" id="mb_' + n + '"></span></div><div class="mp num" id="mp_' + n + '">-</div></div>' +
+    '<div class="tfs" id="mt_' + n + '" style="margin:6px 0 0"></div><div class="mc" id="m_' + n + '"></div></div>');
+});
 
 /* ---------- Charts ---------- */
 var LC = window.LightweightCharts;
@@ -173,16 +221,33 @@ var basis = {
   grid: {vertLines: {color: "rgba(30,39,56,.55)"}, horzLines: {color: "rgba(30,39,56,.55)"}},
   rightPriceScale: {borderColor: "#1e2738"},
   timeScale: {borderColor: "#1e2738", timeVisible: true, secondsVisible: false},
-  localization: {locale: "de-DE", priceFormatter: zahl}
+  handleScroll: {vertTouchDrag: false},
+  localization: {locale: "de-DE", priceFormatter: function (p) { return p.toLocaleString("de-DE", {minimumFractionDigits: stellen(p), maximumFractionDigits: stellen(p)}); }}
 };
+var kerzenFarben = {upColor: "#00e396", downColor: "#ff4d6d", borderVisible: false, wickUpColor: "#00e396", wickDownColor: "#ff4d6d"};
+var linie = function (c) { return {color: c, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false}; };
+
 var chart = LC.createChart($("chart"), basis);
-var kSerie = chart.addCandlestickSeries({upColor: "#00e396", downColor: "#ff4d6d", borderVisible: false, wickUpColor: "#00e396", wickDownColor: "#ff4d6d"});
-var eSchnell = chart.addLineSeries({color: "#3b82f6", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
-var eLangsam = chart.addLineSeries({color: "#f59e0b", lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false});
+var kSerie = chart.addCandlestickSeries(kerzenFarben);
+var eSchnell = chart.addLineSeries(linie("#3b82f6"));
+var eLangsam = chart.addLineSeries(linie("#f59e0b"));
 
 var eqChart = LC.createChart($("equity"), basis);
 var eqHalten = eqChart.addLineSeries({color: "#7d8799", lineWidth: 2, lineStyle: 2, priceLineVisible: false, lastValueVisible: false});
 var eqBot = eqChart.addAreaSeries({lineColor: "#3b82f6", topColor: "rgba(59,130,246,.35)", bottomColor: "rgba(59,130,246,0)", lineWidth: 3, priceLineVisible: false});
+
+var M = {};
+NAMEN.forEach(function (n) {
+  var ch = LC.createChart($("m_" + n), {
+    autoSize: true, handleScroll: false, handleScale: false,
+    layout: basis.layout, localization: basis.localization,
+    grid: {vertLines: {visible: false}, horzLines: {color: "rgba(30,39,56,.4)"}},
+    rightPriceScale: {borderVisible: false},
+    timeScale: {visible: false},
+    crosshair: {vertLine: {visible: false, labelVisible: false}, horzLine: {visible: false, labelVisible: false}}
+  });
+  M[n] = {ch: ch, s: ch.addCandlestickSeries(kerzenFarben), e1: ch.addLineSeries(linie("#3b82f6")), e2: ch.addLineSeries(linie("#f59e0b")), k: [], linien: []};
+});
 
 function emaReihe(kerzen, n) {
   var k = 2 / (n + 1), e = null, out = [];
@@ -193,10 +258,24 @@ function emaReihe(kerzen, n) {
   return out;
 }
 function lokal(k) { return {time: k.time + OFF, open: k.open, high: k.high, low: k.low, close: k.close}; }
+function holeKerzen(coin, minuten) {
+  return fetch("https://api.kraken.com/0/public/OHLC?pair=" + COINS[coin].rest + "&interval=" + minuten)
+    .then(function (r) { return r.json(); })
+    .then(function (j) {
+      var key = Object.keys(j.result).filter(function (k) { return k !== "last"; })[0];
+      return j.result[key].map(function (k) { return {time: +k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4]}; });
+    });
+}
+function naechsteKerze(cs, p, sek) {
+  var start = Math.floor(Date.now() / 1000 / sek) * sek, last = cs[cs.length - 1];
+  if (start > last.time) cs.push({time: start, open: last.close, high: Math.max(last.close, p), low: Math.min(last.close, p), close: p});
+  else { last.close = p; last.high = Math.max(last.high, p); last.low = Math.min(last.low, p); }
+  return cs[cs.length - 1];
+}
 
 function setzeMarker() {
   var d = S.depot, sek = IV[S.iv] * 60;
-  if (!d || !S.kerzen.length) { kSerie.setMarkers([]); return; }
+  if (!d || !S.kerzen.length) { kSerie.setMarkers([]); setzeLinien(); return; }
   var erste = S.kerzen[0].time;
   var m = d.trades.filter(function (t) { return t.coin === S.coin; }).map(function (t) {
     var ts = Math.floor(Date.parse(t.zeit) / 1000 / sek) * sek, a = t.art, h = (t.hebel || 1) + "x";
@@ -210,87 +289,92 @@ function setzeMarker() {
   kSerie.setMarkers(m);
   setzeLinien();
 }
-
-function setzeLinien() {
-  S.linien.forEach(function (l) { kSerie.removePriceLine(l); });
-  S.linien = [];
-  var d = S.depot; if (!d) return;
-  var pos = d.coins[S.coin] && d.coins[S.coin].pos; if (!pos) return;
-  S.linien.push(kSerie.createPriceLine({price: pos.einstieg, color: "#3b82f6", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "Einstieg " + pos.richtung}));
-  if (pos.liq) S.linien.push(kSerie.createPriceLine({price: pos.liq, color: "#f59e0b", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "Liquidation"}));
+function preisLinien(serie, liste, pos, mitLabel) {
+  liste.forEach(function (l) { serie.removePriceLine(l); });
+  liste.length = 0;
+  if (!pos) return;
+  liste.push(serie.createPriceLine({price: pos.einstieg, color: "#3b82f6", lineWidth: 1, lineStyle: 2, axisLabelVisible: mitLabel, title: mitLabel ? "Einstieg " + pos.richtung : ""}));
+  if (pos.liq && mitLabel) liste.push(serie.createPriceLine({price: pos.liq, color: "#f59e0b", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "Liquidation"}));
 }
-
-function setzeFormat() {
-  var p = S.px[S.coin] || (S.kerzen.length ? S.kerzen[S.kerzen.length - 1].close : 100), st = stellen(p);
-  kSerie.applyOptions({priceFormat: {type: "price", precision: st, minMove: +Math.pow(10, -st).toFixed(st)}});
+function setzeLinien() {
+  var d = S.depot;
+  preisLinien(kSerie, S.linien, d && d.coins[S.coin] ? d.coins[S.coin].pos : null, true);
 }
 
 function zeichneChart() {
-  setzeFormat();
-  kSerie.setData(S.kerzen.map(lokal));
-  eSchnell.setData(emaReihe(S.kerzen, 20));
-  eLangsam.setData(emaReihe(S.kerzen, 50));
+  var cs = S.kerzen;
+  kSerie.applyOptions({priceFormat: format(S.px[S.coin] || cs[cs.length - 1].close)});
+  kSerie.setData(cs.map(lokal));
+  eSchnell.setData(emaReihe(cs, 20));
+  eLangsam.setData(emaReihe(cs, 50));
   setzeMarker();
-  var n = S.kerzen.length;
-  chart.timeScale().setVisibleLogicalRange({from: Math.max(0, n - 120), to: n + 4});
+  chart.timeScale().setVisibleLogicalRange({from: Math.max(0, cs.length - 120), to: cs.length + 4});
 }
-
 function ladeChart() {
   var c = S.coin, iv = S.iv;
-  fetch("https://api.kraken.com/0/public/OHLC?pair=" + COINS[c].rest + "&interval=" + IV[iv])
-    .then(function (r) { return r.json(); })
-    .then(function (j) {
-      if (c !== S.coin || iv !== S.iv) return;
-      var key = Object.keys(j.result).filter(function (k) { return k !== "last"; })[0];
-      S.kerzen = j.result[key].map(function (k) { return {time: +k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4]}; });
-      zeichneChart();
-    })
-    .catch(function () { setTimeout(ladeChart, 5000); });
+  holeKerzen(c, IV[iv]).then(function (cs) {
+    if (c !== S.coin || iv !== S.iv) return;
+    S.kerzen = cs; zeichneChart();
+  }).catch(function () { setTimeout(ladeChart, 5000); });
+}
+function liveKerze(p) {
+  if (!S.kerzen.length) return;
+  kSerie.update(lokal(naechsteKerze(S.kerzen, p, IV[S.iv] * 60)));
+  var s = emaReihe(S.kerzen, 20), l = emaReihe(S.kerzen, 50);
+  eSchnell.update(s[s.length - 1]); eLangsam.update(l[l.length - 1]);
 }
 
-function liveKerze(p) {
-  var cs = S.kerzen; if (!cs.length) return;
-  var sek = IV[S.iv] * 60, start = Math.floor(Date.now() / 1000 / sek) * sek, last = cs[cs.length - 1];
-  if (start > last.time) { cs.push({time: start, open: last.close, high: Math.max(last.close, p), low: Math.min(last.close, p), close: p}); }
-  else { last.close = p; last.high = Math.max(last.high, p); last.low = Math.min(last.low, p); }
-  kSerie.update(lokal(cs[cs.length - 1]));
-  var s = emaReihe(cs, 20), l = emaReihe(cs, 50);
-  eSchnell.update(s[s.length - 1]); eLangsam.update(l[l.length - 1]);
+function ladeMini(n) {
+  holeKerzen(n, 60).then(function (cs) {
+    var m = M[n]; m.k = cs;
+    m.s.applyOptions({priceFormat: format(cs[cs.length - 1].close)});
+    var von = Math.max(0, cs.length - 96);
+    m.s.setData(cs.slice(von).map(lokal));
+    m.e1.setData(emaReihe(cs, 20).slice(von)); m.e2.setData(emaReihe(cs, 50).slice(von));
+    m.ch.timeScale().fitContent();
+    miniLinien(n);
+  }).catch(function () { setTimeout(function () { ladeMini(n); }, 5000); });
+}
+function liveMini(n, p) {
+  var m = M[n]; if (!m.k.length) return;
+  m.s.update(lokal(naechsteKerze(m.k, p, 3600)));
+  var a = emaReihe(m.k, 20), b = emaReihe(m.k, 50);
+  m.e1.update(a[a.length - 1]); m.e2.update(b[b.length - 1]);
+}
+function miniLinien(n) {
+  var d = S.depot;
+  preisLinien(M[n].s, M[n].linien, d && d.coins[n] ? d.coins[n].pos : null, false);
 }
 
 /* ---------- Live-Kurse ---------- */
 function neuerPreis(c, p, chg) {
+  if (!COINS[c]) return;
   var alt = S.px[c];
   S.px[c] = p; if (chg !== undefined) S.chg[c] = chg;
   var r = alt === undefined || p === alt ? 0 : (p > alt ? 1 : -1);
-  var el = $("p_" + c);
-  el.textContent = kurs(p);
-  if (r) { farbe(el, r); blitz(el, r); }
+  ["p_" + c, "mp_" + c].concat(c === S.coin ? ["bigpx"] : []).forEach(function (id) {
+    var el = $(id); el.textContent = kurs(p);
+    if (r) { farbe(el, r); blitz(el, r); }
+  });
   var ce = $("c_" + c);
-  ce.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " % (24h)"; farbe(ce, S.chg[c]);
+  ce.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " %"; farbe(ce, S.chg[c]);
+  liveMini(c, p);
   if (c === S.coin) {
-    var b = $("bigpx");
-    b.textContent = kurs(p);
-    if (r) { farbe(b, r); blitz(b, r); }
     var bc = $("bigchg");
     bc.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " % in 24 Stunden"; farbe(bc, S.chg[c]);
     liveKerze(p);
   }
 }
-
 function setzeLive() {
-  var l = $("live");
-  var an = S.wsOk;
-  l.classList.toggle("off", !an);
-  $("livetxt").textContent = an ? "LIVE" : "VERBINDE";
+  $("live").classList.toggle("off", !S.wsOk);
+  $("livetxt").textContent = S.wsOk ? "LIVE" : "VERBINDE";
 }
-
 function verbinde() {
   var ws;
   try { ws = new WebSocket("wss://ws.kraken.com/v2"); } catch (e) { setTimeout(verbinde, 3000); return; }
   S.ws = ws;
   ws.onopen = function () {
-    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: ["BTC/EUR", "ETH/EUR", "XRP/EUR"]}}));
+    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: NAMEN.map(function (n) { return n + "/EUR"; })}}));
   };
   ws.onmessage = function (e) {
     var m = JSON.parse(e.data);
@@ -302,18 +386,17 @@ function verbinde() {
   ws.onclose = function () { S.wsOk = false; setzeLive(); setTimeout(verbinde, 3000); };
   ws.onerror = function () { try { ws.close(); } catch (e) {} };
 }
-
-/* Ersatz, falls die Live-Verbindung mal hakt: jede Sekunde normal abfragen */
 var pollLaeuft = false;
 function poll() {
   if (S.wsOk || pollLaeuft) return;
   pollLaeuft = true;
-  fetch("https://api.kraken.com/0/public/Ticker?pair=XBTEUR,ETHEUR,XRPEUR")
+  fetch("https://api.kraken.com/0/public/Ticker?pair=" + NAMEN.map(function (n) { return COINS[n].rest; }).join(","))
     .then(function (r) { return r.json(); })
     .then(function (j) {
       Object.keys(j.result).forEach(function (k) {
         var t = j.result[k], p = +t.c[0], o = +t.o;
-        neuerPreis(k.indexOf("XBT") >= 0 ? "BTC" : (k.indexOf("XRP") >= 0 ? "XRP" : "ETH"), p, (p - o) / o * 100);
+        var n = k.indexOf("XBT") >= 0 ? "BTC" : NAMEN.filter(function (x) { return k.indexOf(x) >= 0; })[0];
+        if (n) neuerPreis(n, p, (p - o) / o * 100);
       });
     })
     .catch(function () {})
@@ -340,15 +423,35 @@ function holeDepot() {
   var lade = function (u) { return fetch(u + "?t=" + Date.now(), {cache: "no-store"}).then(function (r) { if (!r.ok) throw 0; return r.json(); }); };
   return lade(datenUrl()).catch(function () { return lade("data.json"); });
 }
-
 function ladeDepot() {
   holeDepot().then(function (d) {
     var neu = d.letzter_lauf !== S.letzterLauf;
     S.depot = d; S.letzterLauf = d.letzter_lauf;
-    for (var n in d.coins) if (S.px[n] === undefined) neuerPreis(n, d.coins[n].preis, 0);
-    if (neu) { zeigeTrades(); setzeMarker(); zeigeSignal(); zeigeEquity(); }
-  }).catch(function () {
-    $("k_wert").textContent = "Noch keine Daten";
+    for (var n in d.coins) if (S.px[n] === undefined && COINS[n]) neuerPreis(n, d.coins[n].preis, 0);
+    if (neu) { zeigeTrades(); setzeMarker(); zeigeSignal(); zeigeCoins(); zeigeEquity(); NAMEN.forEach(miniLinien); }
+  }).catch(function () { $("k_wert").textContent = "Noch keine Daten"; });
+}
+
+function tfHtml(c) {
+  if (!c.trends) return "";
+  return Object.keys(c.trends).map(function (tf) {
+    var a = c.trends[tf];
+    return '<span class="tf ' + (a ? "a" : "b") + '">' + tf + " " + (a ? "▲" : "▼") + "</span>";
+  }).join("");
+}
+function badge(c) {
+  if (c.pos) return {k: c.pos.richtung === "LONG" ? "L" : "S", t: (c.pos.richtung === "LONG" ? "▲ LONG " : "▼ SHORT ") + c.pos.hebel + "x"};
+  if (c.pleite) return {k: "X", t: "💀 PLEITE"};
+  return {k: "N", t: "WARTET"};
+}
+function zeigeCoins() {
+  var d = S.depot;
+  NAMEN.forEach(function (n) {
+    var c = d.coins[n]; if (!c) return;
+    $("d_" + n).innerHTML = c.trends ? Object.keys(c.trends).map(function (tf) { return '<span class="' + (c.trends[tf] ? "up" : "down") + '">' + (c.trends[tf] ? "▲" : "▼") + "</span>"; }).join("") : "";
+    $("mt_" + n).innerHTML = tfHtml(c);
+    var b = badge(c), el = $("mb_" + n);
+    el.textContent = b.t; el.className = "mb posbadge " + b.k; el.style.fontSize = "11px"; el.style.margin = "0";
   });
 }
 
@@ -358,47 +461,46 @@ function coinWert(c, p) { return c.pos ? c.cash + Math.max(0, c.pos.marge + gewi
 function zeigeSignal() {
   var d = S.depot; if (!d) return;
   var c = d.coins[S.coin]; if (!c) return;
+  var anz = (d.zeitrahmen || []).length || 1, noetig = d.einstieg_stimmen || anz;
   $("sigcoin").textContent = S.coin;
-  $("hebel").textContent = "HEBEL " + d.hebel + "x" + (d.short ? " · LONG/SHORT" : "");
-  var pos = c.pos, b = $("badge");
-  if (pos) { b.className = "posbadge " + (pos.richtung === "LONG" ? "L" : "S"); b.textContent = (pos.richtung === "LONG" ? "▲ LONG " : "▼ SHORT ") + pos.hebel + "x"; }
-  else if (c.pleite) { b.className = "posbadge X"; b.textContent = "💀 PLEITE"; }
-  else { b.className = "posbadge N"; b.textContent = "KEINE POSITION"; }
-  var auf = c.signal === "KAUFEN", s = $("sig");
-  s.textContent = auf ? "Trend: aufwärts ↗" : "Trend: abwärts ↘"; farbe(s, auf ? 1 : -1);
-  $("sigtxt").textContent = c.pleite
-    ? "Diese Position wurde liquidiert – der Einsatz ist komplett weg. Genau das ist das Risiko beim Hebel."
-    : (auf ? "Blaue Linie über Orange – der Bot setzt auf steigende Kurse."
-           : (d.short ? "Blaue Linie unter Orange – der Bot setzt auf fallende Kurse." : "Blaue Linie unter Orange – der Bot wartet in Euro."));
-  var zeilen = "";
+  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS";
+  var b = badge(c), be = $("badge"); be.className = "posbadge " + b.k; be.textContent = b.t;
+  $("tfs").innerHTML = tfHtml(c);
+  var auf = c.stimmen === undefined ? (c.signal === "KAUFEN" ? anz : 0) : c.stimmen, ab = anz - auf, s = $("sig");
+  s.textContent = auf + " von " + anz + " Charts aufwärts"; farbe(s, auf > ab ? 1 : -1);
+  var txt;
+  if (c.pleite) txt = "Diese Position wurde liquidiert – der Einsatz ist komplett weg. Genau das ist das Risiko beim Hebel.";
+  else if (c.pos) txt = "Der Bot bleibt " + c.pos.richtung + ", bis die Mehrheit der Charts dagegen zeigt.";
+  else txt = "Der Bot steigt erst ein, wenn " + (noetig === anz ? "alle " + anz : noetig + " von " + anz) + " Charts in dieselbe Richtung zeigen.";
+  $("sigtxt").textContent = txt;
+  var pos = c.pos, zeilen;
   if (pos) {
     zeilen =
       '<div class="row"><span class="muted">Einsatz</span><b class="num">' + eur(pos.einsatz) + '</b></div>' +
       '<div class="row"><span class="muted">Positionsgröße</span><span class="num">' + eur(pos.einsatz * pos.hebel) + '</span></div>' +
       '<div class="row"><span class="muted">Einstieg</span><span class="num">' + kurs(pos.einstieg) + '</span></div>' +
       '<div class="row"><span class="muted">Liquidation</span><b class="num" style="color:var(--orange)">' + (pos.liq ? kurs(pos.liq) : "keine") + '</b></div>' +
-      '<div class="row"><span class="muted">Abstand bis Liq.</span><b class="num" id="pos_abst">–</b></div>' +
-      '<div class="row"><span class="muted">Gewinn jetzt</span><b class="num" id="pos_pnl">–</b></div>' +
-      '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">–</b></div>';
+      '<div class="row"><span class="muted">Abstand bis Liq.</span><b class="num" id="pos_abst">-</b></div>' +
+      '<div class="row"><span class="muted">Gewinn jetzt</span><b class="num" id="pos_pnl">-</b></div>' +
+      '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">-</b></div>';
   } else {
     zeilen = '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
   }
   $("pos").innerHTML = zeilen;
   livePosition();
 }
-
 function livePosition() {
   var d = S.depot; if (!d) return;
-  var c = d.coins[S.coin], pos = c && c.pos; if (!pos) return;
+  var c = d.coins[S.coin], pos = c && c.pos; if (!pos || !$("pos_pnl")) return;
   var p = S.px[S.coin] || c.preis, g = gewinn(pos, p) - (pos.einsatz - pos.marge), proz = g / pos.einsatz * 100;
-  var e = $("pos_pnl"); if (!e) return;
   setzeKpi("pos_pnl", vz(g) + eur(g) + " (" + vz(proz) + zahl(proz) + " %)", g, g);
   $("pos_wert").textContent = eur(coinWert(c, p));
+  var a = $("pos_abst");
   if (pos.liq) {
-    var abst = Math.abs(pos.liq - p) / p * 100, a = $("pos_abst");
+    var abst = Math.abs(pos.liq - p) / p * 100;
     a.textContent = zahl(abst) + " %";
     a.style.color = abst < 10 ? "var(--down)" : (abst < 25 ? "var(--orange)" : "var(--up)");
-  } else $("pos_abst").textContent = "kein Risiko";
+  } else a.textContent = "kein Risiko";
 }
 
 function zeigeTrades() {
@@ -410,28 +512,17 @@ function zeigeTrades() {
     if (a === "Long eröffnet" || a === "Kauf") tag = '<span class="tag k">▲ LONG</span>';
     else if (a === "Short eröffnet") tag = '<span class="tag v">▼ SHORT</span>';
     else if (a === "Liquidation") tag = '<span class="tag l">💥 LIQUIDIERT</span>';
-    else tag = '<span class="tag z">' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + ' ZU</span>';
-    var erg = t.ergebnis === undefined ? '<span class="muted">–</span>'
+    else tag = '<span class="tag z">' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + " ZU</span>";
+    var erg = t.ergebnis === undefined ? '<span class="muted">-</span>'
       : '<b class="num ' + (t.ergebnis >= 0 ? "up" : "down") + '">' + vz(t.ergebnis) + eur(t.ergebnis) + "</b>";
     var neu = bekannt.indexOf(ids[i]) < 0 ? ' class="neu"' : "";
-    return "<tr" + neu + '><td class="num">' + zeit(t.zeit) + "</td><td><b>" + t.coin + "</b></td><td>" + tag + '</td><td class="num">' + (t.hebel || 1) + 'x</td><td class="num">' + kurs(t.preis) + '</td><td class="num">' + eur(t.betrag) + "</td><td>" + erg + "</td></tr>";
+    return "<tr" + neu + '><td data-l="Zeit" class="num">' + zeit(t.zeit) + '</td><td data-l="Coin"><b>' + t.coin + '</b></td><td data-l="Aktion">' + tag +
+      '</td><td data-l="Hebel" class="num">' + (t.hebel || 1) + 'x</td><td data-l="Kurs" class="num">' + kurs(t.preis) + '</td><td data-l="Betrag" class="num">' + eur(t.betrag) +
+      '</td><td data-l="Ergebnis">' + erg + "</td></tr>";
   }).reverse();
   S.tradeIds = ids;
-  tb.innerHTML = zeilen.length ? zeilen.join("") : '<tr><td colspan="7" class="muted">Noch keine Trades – beim nächsten Bot-Lauf eröffnet er seine Positionen.</td></tr>';
+  tb.innerHTML = zeilen.length ? zeilen.join("") : '<tr><td colspan="7" class="muted">Noch keine Trades - der Bot wartet, bis alle Charts dasselbe sagen.</td></tr>';
   $("tcount").textContent = d.trades.length + " Trades";
-}
-
-function zeigeEquity() {
-  var d = S.depot; if (!d) return;
-  var bot = [], halt = [], zuletzt = 0;
-  d.verlauf.forEach(function (v) {
-    var t = Math.floor(Date.parse(v.zeit) / 1000) + OFF;
-    if (t <= zuletzt) return; zuletzt = t;
-    bot.push({time: t, value: v.wert}); halt.push({time: t, value: v.halten});
-  });
-  var w = liveWerte(), jetzt = Math.floor(Date.now() / 1000) + OFF;
-  if (w && jetzt > zuletzt) { bot.push({time: jetzt, value: w.wert}); halt.push({time: jetzt, value: w.halten}); }
-  eqBot.setData(bot); eqHalten.setData(halt);
 }
 
 function liveWerte() {
@@ -443,6 +534,19 @@ function liveWerte() {
   });
   return {wert: wert, halten: halten, plus: wert - d.start_kapital};
 }
+function zeigeEquity() {
+  var d = S.depot; if (!d) return;
+  var bot = [], halt = [], zuletzt = 0;
+  d.verlauf.forEach(function (v) {
+    var t = Math.floor(Date.parse(v.zeit) / 1000) + OFF;
+    if (t <= zuletzt) return; zuletzt = t;
+    bot.push({time: t, value: v.wert}); halt.push({time: t, value: v.halten});
+  });
+  var w = liveWerte(), jetzt = Math.floor(Date.now() / 1000) + OFF;
+  if (w && jetzt > zuletzt) { bot.push({time: jetzt, value: w.wert}); halt.push({time: jetzt, value: w.halten}); }
+  eqBot.setData(bot); eqHalten.setData(halt);
+  eqChart.timeScale().fitContent();
+}
 
 /* ---------- jede Sekunde ---------- */
 function setzeKpi(id, text, wert, vergleich) {
@@ -451,13 +555,17 @@ function setzeKpi(id, text, wert, vergleich) {
   if (alt !== undefined && Math.abs(wert - alt) >= 0.005) blitz(el, wert > alt ? 1 : -1);
   S.alt[id] = wert;
 }
-
+function naechsterLauf(jetzt) {
+  for (var h = 0; h < 2; h++) for (var i = 0; i < LAEUFE.length; i++) {
+    var z = new Date(jetzt); z.setUTCHours(z.getUTCHours() + h, LAEUFE[i], 0, 0);
+    if (z > jetzt) return z;
+  }
+  return jetzt;
+}
 function sekunde() {
   var jetzt = new Date();
   $("uhr").textContent = zz(jetzt.getHours()) + ":" + zz(jetzt.getMinutes()) + ":" + zz(jetzt.getSeconds());
-  var ziel = new Date(jetzt); ziel.setUTCMinutes(7, 0, 0);
-  if (ziel <= jetzt) ziel.setUTCHours(ziel.getUTCHours() + 1);
-  var rest = Math.floor((ziel - jetzt) / 1000);
+  var rest = Math.floor((naechsterLauf(jetzt) - jetzt) / 1000);
   $("k_count").textContent = zz(Math.floor(rest / 60)) + ":" + zz(rest % 60);
   poll();
   var d = S.depot, w = liveWerte(); if (!w) return;
@@ -469,14 +577,21 @@ function sekunde() {
   setzeKpi("k_diff", vz(diff) + eur(diff), diff, diff);
   $("k_halten").textContent = "Nur halten: " + eur(w.halten);
   $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start);
-  $("k_trades").textContent = "Dann prüft & handelt er · zuletzt " + zeit(d.letzter_lauf);
+  $("k_trades").textContent = "Prüft 3 Charts & handelt · zuletzt " + zeit(d.letzter_lauf);
   livePosition();
-  var alter = (Date.now() - Date.parse(d.letzter_lauf)) / 36e5, wa = $("warn");
-  if (alter > 3) { wa.style.display = "block"; wa.textContent = "⚠️ Der Bot ist seit " + Math.floor(alter) + " Stunden nicht gelaufen. Schau bei GitHub unter „Actions“ nach."; }
+  var alter = (Date.now() - Date.parse(d.letzter_lauf)) / 6e4, wa = $("warn");
+  if (alter > 75) { wa.style.display = "block"; wa.textContent = "⚠️ Der Bot ist seit " + Math.floor(alter) + " Minuten nicht gelaufen. Schau bei GitHub unter „Actions“ nach."; }
   else wa.style.display = "none";
 }
 
 /* ---------- Bedienung ---------- */
+function waehleCoin(n) {
+  S.coin = n;
+  document.querySelectorAll(".coin,.mini").forEach(function (x) { x.classList.toggle("on", x.getAttribute("data-c") === n); });
+  $("pair").textContent = n + " / EUR";
+  var b = $("bigpx"); b.textContent = S.px[n] ? kurs(S.px[n]) : "-"; b.classList.remove("up", "down");
+  S.kerzen = []; ladeChart(); zeigeSignal();
+}
 Object.keys(IV).forEach(function (k) {
   var b = document.createElement("button");
   b.className = "tab" + (k === S.iv ? " on" : ""); b.textContent = k;
@@ -487,28 +602,26 @@ Object.keys(IV).forEach(function (k) {
   };
   $("ivtabs").appendChild(b);
 });
-document.querySelectorAll(".coin").forEach(function (el) {
+document.querySelectorAll(".coin,.mini").forEach(function (el) {
   el.onclick = function () {
-    S.coin = el.getAttribute("data-c");
-    document.querySelectorAll(".coin").forEach(function (x) { x.classList.toggle("on", x === el); });
-    $("pair").textContent = S.coin + " / EUR";
-    var b = $("bigpx"); b.textContent = S.px[S.coin] ? kurs(S.px[S.coin]) : "–"; b.classList.remove("up", "down");
-    S.kerzen = []; ladeChart(); zeigeSignal();
+    waehleCoin(el.getAttribute("data-c"));
+    if (el.classList.contains("mini")) $("chart").scrollIntoView({behavior: "smooth", block: "center"});
   };
 });
 document.addEventListener("visibilitychange", function () {
   if (document.visibilityState === "visible") {
     if (!S.ws || S.ws.readyState > 1) verbinde();
-    ladeChart(); ladeDepot();
+    ladeChart(); NAMEN.forEach(ladeMini); ladeDepot();
   }
 });
 
 verbinde();
 ladeChart();
+NAMEN.forEach(ladeMini);
 ladeDepot();
 setInterval(sekunde, 1000);
 setInterval(ladeDepot, 30000);
-setInterval(zeigeEquity, 5000);
+setInterval(zeigeEquity, 15000);
 sekunde();
 </script>
 </body>

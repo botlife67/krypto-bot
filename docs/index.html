@@ -63,7 +63,10 @@ th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;co
 td{padding:9px 6px;border-bottom:1px solid rgba(30,39,56,.6)}
 tr.neu td{animation:fu 2.5s}
 .tag{font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px}
-.tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}
+.tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}.tag.z{background:rgba(125,135,153,.16);color:#c3cad6}.tag.l{background:rgba(245,158,11,.18);color:var(--orange)}
+.hebel{color:#c4b5fd;background:rgba(139,92,246,.1);border-color:rgba(139,92,246,.4)}
+.posbadge{display:inline-block;font-size:18px;font-weight:900;padding:4px 12px;border-radius:10px;margin:8px 0 4px;letter-spacing:.5px}
+.posbadge.L{background:rgba(0,227,150,.14);color:var(--up)}.posbadge.S{background:rgba(255,77,109,.14);color:var(--down)}.posbadge.N{background:rgba(125,135,153,.14);color:var(--muted)}.posbadge.X{background:rgba(245,158,11,.16);color:var(--orange)}
 .foot{text-align:center;font-size:12px;color:var(--muted);margin-top:14px}
 .mt{margin-top:10px}
 @media (max-width:860px){.kpis{grid-template-columns:repeat(2,1fr)}.main{grid-template-columns:1fr}#chart{height:340px}.kv{font-size:22px}.big{font-size:30px}}
@@ -75,6 +78,7 @@ tr.neu td{animation:fu 2.5s}
     <div class="logo">&#9670; KRYPTO<b>BOT</b></div>
     <div class="right">
       <span class="pill live off" id="live"><i></i><span id="livetxt">VERBINDE</span></span>
+      <span class="pill hebel" id="hebel">HEBEL</span>
       <span class="pill spiel">SPIELGELD</span>
       <span class="clock num" id="uhr">--:--:--</span>
     </div>
@@ -102,8 +106,10 @@ tr.neu td{animation:fu 2.5s}
       <div class="leg">
         <span style="--c:#3b82f6">Schnell (20)</span>
         <span style="--c:#f59e0b">Langsam (50)</span>
-        <span style="--c:#00e396">&#9650; Kauf</span>
-        <span style="--c:#ff4d6d">&#9660; Verkauf</span>
+        <span style="--c:#00e396">&#9650; Long</span>
+        <span style="--c:#ff4d6d">&#9660; Short</span>
+        <span style="--c:#7d8799">&#9679; Geschlossen</span>
+        <span style="--c:#f59e0b">&#9632; Liquidation</span>
       </div>
     </div>
     <div class="side">
@@ -111,10 +117,12 @@ tr.neu td{animation:fu 2.5s}
         <div class="lbl">Live-Kurse</div>
         <div class="coin on" data-c="BTC"><div><b>BTC</b><div class="ks">Bitcoin</div></div><div><div class="p num" id="p_BTC">&ndash;</div><div class="ks num" id="c_BTC" style="text-align:right">&ndash;</div></div></div>
         <div class="coin" data-c="ETH"><div><b>ETH</b><div class="ks">Ethereum</div></div><div><div class="p num" id="p_ETH">&ndash;</div><div class="ks num" id="c_ETH" style="text-align:right">&ndash;</div></div></div>
+        <div class="coin" data-c="XRP"><div><b>XRP</b><div class="ks">Ripple</div></div><div><div class="p num" id="p_XRP">&ndash;</div><div class="ks num" id="c_XRP" style="text-align:right">&ndash;</div></div></div>
       </div>
       <div class="card">
-        <div class="lbl">Bot-Signal <span id="sigcoin">BTC</span></div>
-        <div class="sig" id="sig">&ndash;</div>
+        <div class="lbl">Bot-Position <span id="sigcoin">BTC</span></div>
+        <div class="posbadge N" id="badge">&ndash;</div>
+        <div class="sig" id="sig" style="font-size:15px">&ndash;</div>
         <div class="ks" id="sigtxt">&ndash;</div>
         <div class="mt" id="pos"></div>
       </div>
@@ -129,23 +137,25 @@ tr.neu td{animation:fu 2.5s}
   <div class="card mt">
     <div class="ch"><div class="lbl">Alle K&auml;ufe &amp; Verk&auml;ufe</div><div class="ks num" id="tcount"></div></div>
     <div class="tw"><table>
-      <thead><tr><th>Zeit</th><th>Coin</th><th>Aktion</th><th>Kurs</th><th>Betrag</th><th>Ergebnis</th></tr></thead>
-      <tbody id="trades"><tr><td colspan="6" class="muted">Noch keine Trades &ndash; der Bot wartet auf ein Kaufsignal.</td></tr></tbody>
+      <thead><tr><th>Zeit</th><th>Coin</th><th>Aktion</th><th>Hebel</th><th>Kurs</th><th>Betrag</th><th>Ergebnis</th></tr></thead>
+      <tbody id="trades"><tr><td colspan="7" class="muted">Noch keine Trades &ndash; beim n&auml;chsten Bot-Lauf er&ouml;ffnet er seine Positionen.</td></tr></tbody>
     </table></div>
   </div>
 
-  <div class="foot" id="foot">Kurse live von Kraken &middot; der Bot handelt st&uuml;ndlich mit Spielgeld &middot; kein echtes Geld</div>
+  <div class="foot" id="foot">Kurse live von Kraken &middot; der Bot handelt st&uuml;ndlich Long &amp; Short mit Hebel &middot; nur Spielgeld, kein echtes Geld</div>
 </div>
 
 <script>
-var COINS = {BTC: {rest: "XBTEUR", ws: "BTC/EUR"}, ETH: {rest: "ETHEUR", ws: "ETH/EUR"}};
+var COINS = {BTC: {rest: "XBTEUR", ws: "BTC/EUR"}, ETH: {rest: "ETHEUR", ws: "ETH/EUR"}, XRP: {rest: "XRPEUR", ws: "XRP/EUR"}};
 var IV = {"1m": 1, "15m": 15, "1h": 60, "4h": 240, "1D": 1440};
 var OFF = -new Date().getTimezoneOffset() * 60;
-var S = {coin: "BTC", iv: "1h", depot: null, px: {}, chg: {}, kerzen: [], wsOk: false, ws: null, letzterLauf: "", alt: {}, tradeIds: null};
+var S = {coin: "BTC", iv: "1h", depot: null, px: {}, chg: {}, kerzen: [], wsOk: false, ws: null, letzterLauf: "", alt: {}, tradeIds: null, linien: []};
 var $ = function (id) { return document.getElementById(id); };
 
 function eur(n) { return n.toLocaleString("de-DE", {style: "currency", currency: "EUR"}); }
 function zahl(n) { return n.toLocaleString("de-DE", {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+function stellen(p) { return p < 10 ? 4 : 2; }
+function kurs(p) { var d = stellen(p); return p.toLocaleString("de-DE", {style: "currency", currency: "EUR", minimumFractionDigits: d, maximumFractionDigits: d}); }
 function vz(n) { return n > 0 ? "+" : ""; }
 function farbe(el, n) { el.classList.toggle("up", n > 0); el.classList.toggle("down", n < 0); }
 function blitz(el, richtung) {
@@ -189,14 +199,34 @@ function setzeMarker() {
   if (!d || !S.kerzen.length) { kSerie.setMarkers([]); return; }
   var erste = S.kerzen[0].time;
   var m = d.trades.filter(function (t) { return t.coin === S.coin; }).map(function (t) {
-    var ts = Math.floor(Date.parse(t.zeit) / 1000 / sek) * sek;
-    var kauf = t.art === "Kauf";
-    return {time: ts + OFF, roh: ts, position: kauf ? "belowBar" : "aboveBar", color: kauf ? "#00e396" : "#ff4d6d", shape: kauf ? "arrowUp" : "arrowDown", text: kauf ? "KAUF" : "VERKAUF"};
+    var ts = Math.floor(Date.parse(t.zeit) / 1000 / sek) * sek, a = t.art, h = (t.hebel || 1) + "x";
+    var x = {time: ts + OFF, roh: ts};
+    if (a === "Long eröffnet" || a === "Kauf") { x.position = "belowBar"; x.color = "#00e396"; x.shape = "arrowUp"; x.text = "LONG " + h; }
+    else if (a === "Short eröffnet") { x.position = "aboveBar"; x.color = "#ff4d6d"; x.shape = "arrowDown"; x.text = "SHORT " + h; }
+    else if (a === "Liquidation") { x.position = "aboveBar"; x.color = "#f59e0b"; x.shape = "square"; x.text = "LIQUIDIERT"; }
+    else { x.position = a === "Short geschlossen" ? "belowBar" : "aboveBar"; x.color = "#9aa3b2"; x.shape = "circle"; x.text = "ZU"; }
+    return x;
   }).filter(function (x) { return x.roh >= erste; }).sort(function (a, b) { return a.time - b.time; });
   kSerie.setMarkers(m);
+  setzeLinien();
+}
+
+function setzeLinien() {
+  S.linien.forEach(function (l) { kSerie.removePriceLine(l); });
+  S.linien = [];
+  var d = S.depot; if (!d) return;
+  var pos = d.coins[S.coin] && d.coins[S.coin].pos; if (!pos) return;
+  S.linien.push(kSerie.createPriceLine({price: pos.einstieg, color: "#3b82f6", lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: "Einstieg " + pos.richtung}));
+  if (pos.liq) S.linien.push(kSerie.createPriceLine({price: pos.liq, color: "#f59e0b", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "Liquidation"}));
+}
+
+function setzeFormat() {
+  var p = S.px[S.coin] || (S.kerzen.length ? S.kerzen[S.kerzen.length - 1].close : 100), st = stellen(p);
+  kSerie.applyOptions({priceFormat: {type: "price", precision: st, minMove: +Math.pow(10, -st).toFixed(st)}});
 }
 
 function zeichneChart() {
+  setzeFormat();
   kSerie.setData(S.kerzen.map(lokal));
   eSchnell.setData(emaReihe(S.kerzen, 20));
   eLangsam.setData(emaReihe(S.kerzen, 50));
@@ -234,13 +264,13 @@ function neuerPreis(c, p, chg) {
   S.px[c] = p; if (chg !== undefined) S.chg[c] = chg;
   var r = alt === undefined || p === alt ? 0 : (p > alt ? 1 : -1);
   var el = $("p_" + c);
-  el.textContent = eur(p);
+  el.textContent = kurs(p);
   if (r) { farbe(el, r); blitz(el, r); }
   var ce = $("c_" + c);
   ce.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " % (24h)"; farbe(ce, S.chg[c]);
   if (c === S.coin) {
     var b = $("bigpx");
-    b.textContent = eur(p);
+    b.textContent = kurs(p);
     if (r) { farbe(b, r); blitz(b, r); }
     var bc = $("bigchg");
     bc.textContent = vz(S.chg[c]) + zahl(S.chg[c] || 0) + " % in 24 Stunden"; farbe(bc, S.chg[c]);
@@ -260,13 +290,13 @@ function verbinde() {
   try { ws = new WebSocket("wss://ws.kraken.com/v2"); } catch (e) { setTimeout(verbinde, 3000); return; }
   S.ws = ws;
   ws.onopen = function () {
-    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: ["BTC/EUR", "ETH/EUR"]}}));
+    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: ["BTC/EUR", "ETH/EUR", "XRP/EUR"]}}));
   };
   ws.onmessage = function (e) {
     var m = JSON.parse(e.data);
     if (m.channel === "ticker" && m.data) {
       if (!S.wsOk) { S.wsOk = true; setzeLive(); }
-      m.data.forEach(function (d) { neuerPreis(d.symbol === "BTC/EUR" ? "BTC" : "ETH", +d.last, +d.change_pct); });
+      m.data.forEach(function (d) { neuerPreis(d.symbol.split("/")[0], +d.last, +d.change_pct); });
     }
   };
   ws.onclose = function () { S.wsOk = false; setzeLive(); setTimeout(verbinde, 3000); };
@@ -278,12 +308,12 @@ var pollLaeuft = false;
 function poll() {
   if (S.wsOk || pollLaeuft) return;
   pollLaeuft = true;
-  fetch("https://api.kraken.com/0/public/Ticker?pair=XBTEUR,ETHEUR")
+  fetch("https://api.kraken.com/0/public/Ticker?pair=XBTEUR,ETHEUR,XRPEUR")
     .then(function (r) { return r.json(); })
     .then(function (j) {
       Object.keys(j.result).forEach(function (k) {
         var t = j.result[k], p = +t.c[0], o = +t.o;
-        neuerPreis(k.indexOf("XBT") >= 0 ? "BTC" : "ETH", p, (p - o) / o * 100);
+        neuerPreis(k.indexOf("XBT") >= 0 ? "BTC" : (k.indexOf("XRP") >= 0 ? "XRP" : "ETH"), p, (p - o) / o * 100);
       });
     })
     .catch(function () {})
@@ -322,40 +352,72 @@ function ladeDepot() {
   });
 }
 
+function gewinn(pos, p) { return pos.menge * (pos.richtung === "LONG" ? p - pos.einstieg : pos.einstieg - p); }
+function coinWert(c, p) { return c.pos ? c.cash + Math.max(0, c.pos.marge + gewinn(c.pos, p)) : c.cash; }
+
 function zeigeSignal() {
   var d = S.depot; if (!d) return;
-  var c = d.coins[S.coin]; $("sigcoin").textContent = S.coin;
-  var kauf = c.signal === "KAUFEN";
-  var s = $("sig");
-  s.textContent = kauf ? "▲ AUFWÄRTSTREND" : "▼ ABWÄRTSTREND";
-  farbe(s, kauf ? 1 : -1);
-  $("sigtxt").textContent = kauf
-    ? "Die blaue Linie liegt über der orangen – der Bot ist dabei bzw. kauft beim nächsten Lauf."
-    : "Die blaue Linie liegt unter der orangen – der Bot bleibt in Euro und wartet.";
-  var p = S.px[S.coin] || c.preis, wert = c.cash + c.menge * p;
-  $("pos").innerHTML =
-    '<div class="row"><span class="muted">Status</span><b>' + (c.menge > 0 ? "investiert" : "in Euro geparkt") + '</b></div>' +
-    '<div class="row"><span class="muted">Wert</span><b class="num" id="poswert">' + eur(wert) + '</b></div>' +
-    '<div class="row"><span class="muted">Menge</span><span class="num">' + (c.menge > 0 ? c.menge.toLocaleString("de-DE", {maximumFractionDigits: 6}) + " " + S.coin : "–") + '</span></div>';
+  var c = d.coins[S.coin]; if (!c) return;
+  $("sigcoin").textContent = S.coin;
+  $("hebel").textContent = "HEBEL " + d.hebel + "x" + (d.short ? " · LONG/SHORT" : "");
+  var pos = c.pos, b = $("badge");
+  if (pos) { b.className = "posbadge " + (pos.richtung === "LONG" ? "L" : "S"); b.textContent = (pos.richtung === "LONG" ? "▲ LONG " : "▼ SHORT ") + pos.hebel + "x"; }
+  else if (c.pleite) { b.className = "posbadge X"; b.textContent = "💀 PLEITE"; }
+  else { b.className = "posbadge N"; b.textContent = "KEINE POSITION"; }
+  var auf = c.signal === "KAUFEN", s = $("sig");
+  s.textContent = auf ? "Trend: aufwärts ↗" : "Trend: abwärts ↘"; farbe(s, auf ? 1 : -1);
+  $("sigtxt").textContent = c.pleite
+    ? "Diese Position wurde liquidiert – der Einsatz ist komplett weg. Genau das ist das Risiko beim Hebel."
+    : (auf ? "Blaue Linie über Orange – der Bot setzt auf steigende Kurse."
+           : (d.short ? "Blaue Linie unter Orange – der Bot setzt auf fallende Kurse." : "Blaue Linie unter Orange – der Bot wartet in Euro."));
+  var zeilen = "";
+  if (pos) {
+    zeilen =
+      '<div class="row"><span class="muted">Einsatz</span><b class="num">' + eur(pos.einsatz) + '</b></div>' +
+      '<div class="row"><span class="muted">Positionsgröße</span><span class="num">' + eur(pos.einsatz * pos.hebel) + '</span></div>' +
+      '<div class="row"><span class="muted">Einstieg</span><span class="num">' + kurs(pos.einstieg) + '</span></div>' +
+      '<div class="row"><span class="muted">Liquidation</span><b class="num" style="color:var(--orange)">' + (pos.liq ? kurs(pos.liq) : "keine") + '</b></div>' +
+      '<div class="row"><span class="muted">Abstand bis Liq.</span><b class="num" id="pos_abst">–</b></div>' +
+      '<div class="row"><span class="muted">Gewinn jetzt</span><b class="num" id="pos_pnl">–</b></div>' +
+      '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">–</b></div>';
+  } else {
+    zeilen = '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
+  }
+  $("pos").innerHTML = zeilen;
+  livePosition();
+}
+
+function livePosition() {
+  var d = S.depot; if (!d) return;
+  var c = d.coins[S.coin], pos = c && c.pos; if (!pos) return;
+  var p = S.px[S.coin] || c.preis, g = gewinn(pos, p) - (pos.einsatz - pos.marge), proz = g / pos.einsatz * 100;
+  var e = $("pos_pnl"); if (!e) return;
+  setzeKpi("pos_pnl", vz(g) + eur(g) + " (" + vz(proz) + zahl(proz) + " %)", g, g);
+  $("pos_wert").textContent = eur(coinWert(c, p));
+  if (pos.liq) {
+    var abst = Math.abs(pos.liq - p) / p * 100, a = $("pos_abst");
+    a.textContent = zahl(abst) + " %";
+    a.style.color = abst < 10 ? "var(--down)" : (abst < 25 ? "var(--orange)" : "var(--up)");
+  } else $("pos_abst").textContent = "kein Risiko";
 }
 
 function zeigeTrades() {
   var d = S.depot, tb = $("trades");
-  var ids = d.trades.map(function (t) { return t.zeit + t.coin; });
+  var ids = d.trades.map(function (t) { return t.zeit + t.coin + t.art; });
   var bekannt = S.tradeIds || ids;
-  var letzterKauf = {};
   var zeilen = d.trades.map(function (t, i) {
-    var erg = "";
-    if (t.art === "Kauf") letzterKauf[t.coin] = t.betrag;
-    else if (letzterKauf[t.coin] !== undefined) {
-      var g = t.betrag - letzterKauf[t.coin];
-      erg = '<b class="num ' + (g >= 0 ? "up" : "down") + '">' + vz(g) + eur(g) + "</b>";
-    }
+    var a = t.art, tag;
+    if (a === "Long eröffnet" || a === "Kauf") tag = '<span class="tag k">▲ LONG</span>';
+    else if (a === "Short eröffnet") tag = '<span class="tag v">▼ SHORT</span>';
+    else if (a === "Liquidation") tag = '<span class="tag l">💥 LIQUIDIERT</span>';
+    else tag = '<span class="tag z">' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + ' ZU</span>';
+    var erg = t.ergebnis === undefined ? '<span class="muted">–</span>'
+      : '<b class="num ' + (t.ergebnis >= 0 ? "up" : "down") + '">' + vz(t.ergebnis) + eur(t.ergebnis) + "</b>";
     var neu = bekannt.indexOf(ids[i]) < 0 ? ' class="neu"' : "";
-    return "<tr" + neu + "><td class=\"num\">" + zeit(t.zeit) + "</td><td><b>" + t.coin + "</b></td><td><span class=\"tag " + (t.art === "Kauf" ? "k\">KAUF" : "v\">VERKAUF") + "</span></td><td class=\"num\">" + eur(t.preis) + "</td><td class=\"num\">" + eur(t.betrag) + "</td><td>" + (erg || '<span class="muted">–</span>') + "</td></tr>";
+    return "<tr" + neu + '><td class="num">' + zeit(t.zeit) + "</td><td><b>" + t.coin + "</b></td><td>" + tag + '</td><td class="num">' + (t.hebel || 1) + 'x</td><td class="num">' + kurs(t.preis) + '</td><td class="num">' + eur(t.betrag) + "</td><td>" + erg + "</td></tr>";
   }).reverse();
   S.tradeIds = ids;
-  tb.innerHTML = zeilen.length ? zeilen.join("") : '<tr><td colspan="6" class="muted">Noch keine Trades – der Bot wartet auf ein Kaufsignal.</td></tr>';
+  tb.innerHTML = zeilen.length ? zeilen.join("") : '<tr><td colspan="7" class="muted">Noch keine Trades – beim nächsten Bot-Lauf eröffnet er seine Positionen.</td></tr>';
   $("tcount").textContent = d.trades.length + " Trades";
 }
 
@@ -377,7 +439,7 @@ function liveWerte() {
   var namen = Object.keys(d.coins), anteil = d.start_kapital / namen.length, wert = 0, halten = 0;
   namen.forEach(function (n) {
     var c = d.coins[n], p = S.px[n] || c.preis;
-    wert += c.cash + c.menge * p; halten += anteil * p / c.startpreis;
+    wert += coinWert(c, p); halten += anteil * p / c.startpreis;
   });
   return {wert: wert, halten: halten, plus: wert - d.start_kapital};
 }
@@ -407,9 +469,8 @@ function sekunde() {
   setzeKpi("k_diff", vz(diff) + eur(diff), diff, diff);
   $("k_halten").textContent = "Nur halten: " + eur(w.halten);
   $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start);
-  $("k_trades").textContent = "Letzter Lauf: " + zeit(d.letzter_lauf);
-  var pw = $("poswert"), c = d.coins[S.coin];
-  if (pw) pw.textContent = eur(c.cash + c.menge * (S.px[S.coin] || c.preis));
+  $("k_trades").textContent = "Dann prüft & handelt er · zuletzt " + zeit(d.letzter_lauf);
+  livePosition();
   var alter = (Date.now() - Date.parse(d.letzter_lauf)) / 36e5, wa = $("warn");
   if (alter > 3) { wa.style.display = "block"; wa.textContent = "⚠️ Der Bot ist seit " + Math.floor(alter) + " Stunden nicht gelaufen. Schau bei GitHub unter „Actions“ nach."; }
   else wa.style.display = "none";
@@ -431,7 +492,7 @@ document.querySelectorAll(".coin").forEach(function (el) {
     S.coin = el.getAttribute("data-c");
     document.querySelectorAll(".coin").forEach(function (x) { x.classList.toggle("on", x === el); });
     $("pair").textContent = S.coin + " / EUR";
-    var b = $("bigpx"); b.textContent = S.px[S.coin] ? eur(S.px[S.coin]) : "–"; b.classList.remove("up", "down");
+    var b = $("bigpx"); b.textContent = S.px[S.coin] ? kurs(S.px[S.coin]) : "–"; b.classList.remove("up", "down");
     S.kerzen = []; ladeChart(); zeigeSignal();
   };
 });

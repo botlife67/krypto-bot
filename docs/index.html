@@ -80,6 +80,9 @@ tr.neu td{animation:fu 2.5s}
 .tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}.tag.z{background:rgba(125,135,153,.16);color:#c3cad6}.tag.l{background:rgba(245,158,11,.18);color:var(--orange)}
 .foot{text-align:center;font-size:12px;color:var(--muted);margin-top:14px}
 .mt{margin-top:var(--gap)}
+.lern td,.lern th{padding:6px;font-size:13px}
+.lern tr.akt td{background:rgba(59,130,246,.12)}
+.hist{font-size:13px;color:var(--muted);margin-top:8px;line-height:1.6}
 /* Tablet */
 @media (max-width:1100px){.mini .mc{height:120px}}
 @media (max-width:900px){
@@ -141,8 +144,8 @@ tr.neu td{animation:fu 2.5s}
       </div>
       <div id="chart"></div>
       <div class="leg">
-        <span style="--c:#3b82f6">Schnell (20)</span>
-        <span style="--c:#f59e0b">Langsam (50)</span>
+        <span style="--c:#3b82f6" id="leg_s">Schnell (20)</span>
+        <span style="--c:#f59e0b" id="leg_l">Langsam (50)</span>
         <span style="--c:#00e396">&#9650; Long</span>
         <span style="--c:#ff4d6d">&#9660; Short</span>
         <span style="--c:#7d8799">&#9679; Geschlossen</span>
@@ -167,6 +170,14 @@ tr.neu td{animation:fu 2.5s}
 
   <div class="multi" id="multi"></div>
 
+  <div class="card mt" id="lernen">
+    <div class="ch"><div class="lbl">&#129504; Bot-Gehirn &middot; lernt t&auml;glich selbst</div><div class="ks num" id="l_info"></div></div>
+    <div class="tfs" id="l_aktiv"></div>
+    <div class="ks" id="l_text" style="margin:6px 0 10px"></div>
+    <div class="tw"><table class="lern"><thead><tr><th>Einstellung</th><th>Lernphase</th><th>Pr&uuml;fphase</th><th></th></tr></thead><tbody id="l_tab"><tr><td colspan="4" class="muted">Lernt beim n&auml;chsten Bot-Lauf zum ersten Mal.</td></tr></tbody></table></div>
+    <div class="hist" id="l_hist"></div>
+  </div>
+
   <div class="card mt">
     <div class="ch"><div class="lbl">Depot-Verlauf</div><div class="leg" style="margin:0"><span style="--c:#3b82f6">Bot</span><span style="--c:#7d8799">Nur halten</span></div></div>
     <div id="equity"></div>
@@ -189,7 +200,7 @@ var NAMEN = Object.keys(COINS);
 var IV = {"1m": 1, "15m": 15, "1h": 60, "4h": 240, "1D": 1440};
 var LAEUFE = [2, 17, 32, 47];
 var OFF = -new Date().getTimezoneOffset() * 60;
-var S = {coin: "BTC", iv: "1h", depot: null, px: {}, chg: {}, kerzen: [], wsOk: false, ws: null, letzterLauf: "", alt: {}, tradeIds: null, linien: []};
+var S = {coin: "BTC", iv: "1h", depot: null, px: {}, chg: {}, kerzen: [], wsOk: false, ws: null, letzterLauf: "", alt: {}, tradeIds: null, linien: [], ema: [20, 50]};
 var $ = function (id) { return document.getElementById(id); };
 
 function eur(n) { return n.toLocaleString("de-DE", {style: "currency", currency: "EUR"}); }
@@ -305,8 +316,8 @@ function zeichneChart() {
   var cs = S.kerzen;
   kSerie.applyOptions({priceFormat: format(S.px[S.coin] || cs[cs.length - 1].close)});
   kSerie.setData(cs.map(lokal));
-  eSchnell.setData(emaReihe(cs, 20));
-  eLangsam.setData(emaReihe(cs, 50));
+  eSchnell.setData(emaReihe(cs, S.ema[0]));
+  eLangsam.setData(emaReihe(cs, S.ema[1]));
   setzeMarker();
   chart.timeScale().setVisibleLogicalRange({from: Math.max(0, cs.length - 120), to: cs.length + 4});
 }
@@ -320,7 +331,7 @@ function ladeChart() {
 function liveKerze(p) {
   if (!S.kerzen.length) return;
   kSerie.update(lokal(naechsteKerze(S.kerzen, p, IV[S.iv] * 60)));
-  var s = emaReihe(S.kerzen, 20), l = emaReihe(S.kerzen, 50);
+  var s = emaReihe(S.kerzen, S.ema[0]), l = emaReihe(S.kerzen, S.ema[1]);
   eSchnell.update(s[s.length - 1]); eLangsam.update(l[l.length - 1]);
 }
 
@@ -330,7 +341,7 @@ function ladeMini(n) {
     m.s.applyOptions({priceFormat: format(cs[cs.length - 1].close)});
     var von = Math.max(0, cs.length - 96);
     m.s.setData(cs.slice(von).map(lokal));
-    m.e1.setData(emaReihe(cs, 20).slice(von)); m.e2.setData(emaReihe(cs, 50).slice(von));
+    m.e1.setData(emaReihe(cs, S.ema[0]).slice(von)); m.e2.setData(emaReihe(cs, S.ema[1]).slice(von));
     m.ch.timeScale().fitContent();
     miniLinien(n);
   }).catch(function () { setTimeout(function () { ladeMini(n); }, 5000); });
@@ -338,7 +349,7 @@ function ladeMini(n) {
 function liveMini(n, p) {
   var m = M[n]; if (!m.k.length) return;
   m.s.update(lokal(naechsteKerze(m.k, p, 3600)));
-  var a = emaReihe(m.k, 20), b = emaReihe(m.k, 50);
+  var a = emaReihe(m.k, S.ema[0]), b = emaReihe(m.k, S.ema[1]);
   m.e1.update(a[a.length - 1]); m.e2.update(b[b.length - 1]);
 }
 function miniLinien(n) {
@@ -427,8 +438,15 @@ function ladeDepot() {
   holeDepot().then(function (d) {
     var neu = d.letzter_lauf !== S.letzterLauf;
     S.depot = d; S.letzterLauf = d.letzter_lauf;
+    var la = d.lernen && d.lernen.aktiv;
+    if (la && (la.schnell !== S.ema[0] || la.langsam !== S.ema[1])) {
+      S.ema = [la.schnell, la.langsam];
+      $("leg_s").textContent = "Schnell (" + la.schnell + ")"; $("leg_l").textContent = "Langsam (" + la.langsam + ")";
+      if (S.kerzen.length) zeichneChart();
+      NAMEN.forEach(ladeMini);
+    }
     for (var n in d.coins) if (S.px[n] === undefined && COINS[n]) neuerPreis(n, d.coins[n].preis, 0);
-    if (neu) { zeigeTrades(); setzeMarker(); zeigeSignal(); zeigeCoins(); zeigeEquity(); NAMEN.forEach(miniLinien); }
+    if (neu) { zeigeLernen(); zeigeTrades(); setzeMarker(); zeigeSignal(); zeigeCoins(); zeigeEquity(); NAMEN.forEach(miniLinien); }
   }).catch(function () { $("k_wert").textContent = "Noch keine Daten"; });
 }
 
@@ -463,7 +481,7 @@ function zeigeSignal() {
   var c = d.coins[S.coin]; if (!c) return;
   var anz = (d.zeitrahmen || []).length || 1, noetig = d.einstieg_stimmen || anz;
   $("sigcoin").textContent = S.coin;
-  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS";
+  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
   var b = badge(c), be = $("badge"); be.className = "posbadge " + b.k; be.textContent = b.t;
   $("tfs").innerHTML = tfHtml(c);
   var auf = c.stimmen === undefined ? (c.signal === "KAUFEN" ? anz : 0) : c.stimmen, ab = anz - auf, s = $("sig");
@@ -546,6 +564,25 @@ function zeigeEquity() {
   if (w && jetzt > zuletzt) { bot.push({time: jetzt, value: w.wert}); halt.push({time: jetzt, value: w.halten}); }
   eqBot.setData(bot); eqHalten.setData(halt);
   eqChart.timeScale().fitContent();
+}
+
+function prozent(x) { var p = (x - 1) * 100; return '<b class="num ' + (p >= 0 ? "up" : "down") + '">' + vz(p) + zahl(p) + " %</b>"; }
+function einstText(t) { return "EMA " + t.schnell + "/" + t.langsam + " · " + t.einstieg + " von 3"; }
+function zeigeLernen() {
+  var l = S.depot && S.depot.lernen;
+  if (!l || !l.aktiv) return;
+  var a = l.aktiv;
+  $("l_aktiv").innerHTML = '<span class="tf a">Schnell ' + a.schnell + '</span><span class="tf a">Langsam ' + a.langsam + '</span><span class="tf a">' + a.einstieg + ' von 3 Charts</span>';
+  var naechst = Math.max(0, (Date.parse(l.zuletzt) + 864e5 - Date.now()) / 36e5);
+  $("l_info").textContent = "Zuletzt " + zeit(l.zuletzt) + " · wieder in ca. " + Math.ceil(naechst) + " Std.";
+  $("l_text").textContent = "Getestet an den letzten " + zahl(l.lern_tage + l.pruef_tage) + " Tagen: erste Hälfte zum Lernen, zweite Hälfte zum Prüfen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist.";
+  $("l_tab").innerHTML = (l.tabelle || []).map(function (t) {
+    var akt = t.schnell === a.schnell && t.langsam === a.langsam && t.einstieg === a.einstieg;
+    return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + '</td><td data-l="">' + (akt ? "✔ aktiv" : "") + "</td></tr>";
+  }).join("");
+  $("l_hist").innerHTML = (l.historie || []).slice(-5).reverse().map(function (h) {
+    return zeit(h.zeit) + " – " + (h.wechsel ? "<b>gewechselt</b> auf " : "beibehalten: ") + einstText(h.aktiv);
+  }).join("<br>");
 }
 
 /* ---------- jede Sekunde ---------- */

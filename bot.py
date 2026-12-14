@@ -23,6 +23,7 @@ import time
 import urllib.request
 
 import lernen
+import markt
 from datetime import datetime, timezone
 
 # ---------------- Einstellungen (hier darfst du rumspielen) ----------------
@@ -44,7 +45,17 @@ GEBUEHR = 0.0026                 # 0,26 % auf die Positionsgröße, beim Öffnen
 HALTEKOSTEN_PRO_STUNDE = 0.00005 # 0,005 %/Std. (= 0,02 % alle 4 Std.) bei Hebel oder Short
 RESTMARGE = 0.10                 # Liquidation, wenn nur noch 10 % vom Einsatz übrig sind
 TAGESBILANZ_UM_UTC = 19          # 19 Uhr UTC = 20 Uhr deutsche Winterzeit
+KAPITAL_PRO_COIN = 1000.0 / 3    # so viel Spielgeld bekommt ein neu hinzugefügter Coin
 # ---------------------------------------------------------------------------
+
+# Die Coins kommen aus portfolio.json (wird über die App geändert)
+PORTFOLIO = os.path.join(os.path.dirname(os.path.abspath(__file__)), "portfolio.json")
+COIN_NAMEN = dict(markt.NAMEN)
+if os.path.exists(PORTFOLIO):
+    with open(PORTFOLIO, encoding="utf-8") as _f:
+        _p = json.load(_f)
+    COINS = _p.get("coins") or COINS
+    COIN_NAMEN.update(_p.get("namen", {}))
 
 DATEI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data.json")
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
@@ -100,30 +111,65 @@ def neues_depot(preise):
     return {
         "start": jetzt().isoformat(),
         "start_kapital": START_KAPITAL,
-        "coins": {n: {"cash": anteil, "pos": None, "startpreis": preise[n]} for n in COINS},
+        "coins": {n: {"cash": anteil, "pos": None, "startpreis": preise[n], "startkapital": anteil, "aktiv": True,
+                       "paar": COINS[n], "name": COIN_NAMEN.get(n, n)} for n in COINS},
         "trades": [],
         "verlauf": [],
         "letzte_tagesbilanz": "",
     }
 
 
-def lade_depot(preise):
-    if os.path.exists(DATEI):
-        with open(DATEI, encoding="utf-8") as f:
-            d = json.load(f)
-        # Andere Coins als im Depot? Dann frisch starten.
-        if set(d.get("coins", {})) == set(COINS):
-            for c in d["coins"].values():
-                c.setdefault("pos", None)
-                if c.get("menge"):  # altes Format (nur Long ohne Hebel) umwandeln
-                    c["pos"] = {"richtung": "LONG", "hebel": 1, "einstieg": c["preis"],
-                                "menge": c["menge"], "marge": c["menge"] * c["preis"],
-                                "einsatz": c["menge"] * c["preis"], "liq": None,
-                                "seit": jetzt().isoformat(), "geprueft": int(jetzt().timestamp())}
-                c.pop("menge", None)
-            return d
-        print("Coins geändert -> Depot startet neu mit", START_KAPITAL, "€")
-    return neues_depot(preise)
+def lade_depot(preise, datei=None):
+    datei = datei or DATEI
+    if not os.path.exists(datei):
+        return neues_depot(preise)
+    with open(datei, encoding="utf-8") as f:
+        d = json.load(f)
+    anzahl = max(1, len(d["coins"]))
+    for c in d["coins"].values():
+        c.setdefault("pos", None)
+        c.setdefault("startkapital", d["start_kapital"] / anzahl)
+    for n, paar in COINS.items():          # neue Coins aus dem Portfolio bekommen frisches Spielgeld
+        c = d["coins"].get(n)
+        if c is None:
+            c = d["coins"][n] = {"cash": KAPITAL_PRO_COIN, "pos": None, "startpreis": preise[n],
+                                 "startkapital": KAPITAL_PRO_COIN}
+            d["start_kapital"] += KAPITAL_PRO_COIN
+            print("Neuer Coin im Portfolio:", n)
+        c.update({"aktiv": True, "paar": paar, "name": COIN_NAMEN.get(n, n)})
+    for n, c in d["coins"].items():         # entfernte Coins: Position wird im Lauf geschlossen
+        if n not in COINS and c.get("aktiv", True):
+            c["aktiv"], c["entfernen"] = False, True
+    return d
+
+
+def raeume_auf(depot, trade, meldungen):
+    """Schließt Positionen von Coins, die aus dem Portfolio entfernt wurden."""
+    for n, c in depot["coins"].items():
+        if not c.pop("entfernen", False):
+            continue
+        preis = c.get("preis") or c["startpreis"]
+        try:
+            preis = hole_kerzen(c["paar"], 15)[-1]["c"]
+        except Exception as e:
+            print("Kein Kurs für", n, e)
+        if c["pos"]:
+            pos = c["pos"]
+            erloes, erg = schliessen(c, preis)
+            trade(n, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
+            meldungen.append(f"⚪ {n} aus dem Portfolio entfernt, Position geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}")
+        c["preis"] = preis
+        c["halten_fix"] = c["startkapital"] * preis / c["startpreis"]
+
+
+def depot_werte(depot, preise):
+    """Gesamtwert des Depots und Vergleichswert 'einfach nur halten'."""
+    wert = halten = 0.0
+    for n, c in depot["coins"].items():
+        p = preise.get(n, c.get("preis") or c["startpreis"])
+        wert += wert_coin(c, p)
+        halten += c["startkapital"] * p / c["startpreis"] if c.get("aktiv", True) else c.get("halten_fix", c["cash"])
+    return wert, halten
 
 
 def gewinn(pos, preis):
@@ -214,12 +260,29 @@ def main():
             print("Lernen fehlgeschlagen:", e)
     ema_s, ema_l, einstieg = aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"]
 
+    # 0b. Coin-Markt (einmal am Tag): passende Coins für die Liste in der App suchen
+    if not TESTDATEN and ts - depot.get("markt", {}).get("ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
+        try:
+            kopie_datei = os.path.join(os.path.dirname(DATEI), "kopie.json")
+            konsens = {}
+            if os.path.exists(kopie_datei):
+                with open(kopie_datei, encoding="utf-8") as f:
+                    konsens = json.load(f).get("markt_konsens", {})
+            cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
+                   "restmarge": RESTMARGE, "short": SHORT_ERLAUBT}
+            depot["markt"] = markt.scanne(aktiv, cfg, ZEITRAHMEN, COINS, hole_kerzen, konsens, zeit)
+            print("Markt-Scan fertig, Empfehlung:", depot["markt"]["empfehlung"])
+        except Exception as e:
+            print("Markt-Scan fehlgeschlagen:", e)
+
     def trade(name, art, preis, betrag, ergebnis=None, hebel=None):
         t = {"zeit": zeit.isoformat(), "coin": name, "art": art, "preis": preis,
              "betrag": round(betrag, 2), "hebel": hebel or HEBEL}
         if ergebnis is not None:
             t["ergebnis"] = round(ergebnis, 2)
         depot["trades"].append(t)
+
+    raeume_auf(depot, trade, meldungen)
 
     for name, alle in kerzen.items():
         k = alle[kurz]
@@ -284,9 +347,7 @@ def main():
                   "pleite": c["cash"] <= 1 and not c["pos"]})
 
     # Gesamtwert und Vergleich "einfach nur halten"
-    wert = sum(wert_coin(c, preise[n]) for n, c in depot["coins"].items())
-    anteil = depot["start_kapital"] / len(COINS)
-    halten = sum(anteil * preise[n] / c["startpreis"] for n, c in depot["coins"].items())
+    wert, halten = depot_werte(depot, preise)
 
     depot["verlauf"].append({"zeit": zeit.isoformat(), "wert": round(wert, 2), "halten": round(halten, 2)})
     depot["verlauf"] = depot["verlauf"][-3500:]     # ca. 5 Wochen alle 15 Minuten

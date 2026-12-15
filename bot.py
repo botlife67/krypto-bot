@@ -9,6 +9,7 @@ Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn alle 15 Minuten):
   3. Trend in jedem Chart: schneller Durchschnitt (EMA 20) über/unter langsamem (EMA 50)
   3b. Stil pro Coin (lernt der Bot täglich): traden, investieren oder beides
   4. Einstieg nur, wenn genug Charts dasselbe sagen (Standard: alle 3)
+     Einsatz variabel: ein Stop kostet höchstens 2 % vom Guthaben, 30 % jedes Gewinns -> Spartopf
        - alle aufwärts -> LONG  (wettet auf steigende Kurse)
        - alle abwärts  -> SHORT (wettet auf fallende Kurse)
      Ausstieg, sobald die Mehrheit der Charts gegen die Position zeigt
@@ -53,6 +54,8 @@ STOP_ATR = 2.5                   # Startwert: Abstand = 2,5 x ATR (typische Schw
 STOP_CHART = "1h"                # auf diesem Chart wird die ATR gemessen
 STIL_LERNEN = True               # Bot wählt pro Coin: traden, investieren (kaufen + halten) oder beides
 STIL_NAMEN = {"traden": "Traden", "investieren": "Investieren", "beides": "Beides"}
+RISIKO_PRO_TRADE = 0.02          # Einsatz so wählen, dass ein Stop-Loss höchstens 2 % vom Guthaben kostet
+SPARQUOTE = 0.30                 # 30 % von jedem Gewinn kommen in den Spartopf und werden nie mehr riskiert
 # ---------------------------------------------------------------------------
 
 # Die Coins kommen aus portfolio.json (wird über die App geändert)
@@ -191,7 +194,7 @@ def gewinn(pos, preis):
 
 
 def wert_coin(c, preis):
-    wert = c["cash"]
+    wert = c["cash"] + c.get("gespart", 0.0)
     if c.get("invest"):
         wert += c["invest"]["menge"] * preis
     if c["pos"]:
@@ -208,18 +211,33 @@ def kaufe_invest(c, betrag, preis, zeit):
     return betrag
 
 
-def verkaufe_invest(c, preis):
+def verkaufe_invest(c, preis, spar=0.0):
     inv = c.pop("invest", None) or {}
     c["invest"] = None
     if not inv:
         return 0.0, 0.0
     erloes = inv["menge"] * preis * (1 - GEBUEHR)
     c["cash"] += erloes
+    sparen(c, erloes - inv["einsatz"], spar)
     return erloes, erloes - inv["einsatz"]
 
 
-def eroeffnen(c, richtung, preis, zeit, stop_abstand=None):
-    einsatz = c["cash"]
+def sparen(c, gewinn_eur, quote):
+    """Legt einen Teil vom Gewinn in den Spartopf. Gibt den Betrag zurück."""
+    if not quote or gewinn_eur <= 0:
+        return 0.0
+    betrag = min(c["cash"], gewinn_eur * quote)
+    c["cash"] -= betrag
+    c["gespart"] = c.get("gespart", 0.0) + betrag
+    return betrag
+
+
+def spar_text(betrag):
+    return f" · 💰 {euro(betrag)} gespart" if betrag > 0 else ""
+
+
+def eroeffnen(c, richtung, preis, zeit, stop_abstand=None, einsatz=None):
+    einsatz = c["cash"] if einsatz is None else min(einsatz, c["cash"])
     groesse = einsatz * HEBEL
     gebuehr = groesse * GEBUEHR
     marge = einsatz - gebuehr
@@ -228,7 +246,7 @@ def eroeffnen(c, richtung, preis, zeit, stop_abstand=None):
     if HEBEL > 1 or richtung == "SHORT":
         abstand = (1 - RESTMARGE) * marge / menge
         liq = preis - abstand if richtung == "LONG" else preis + abstand
-    c["cash"] = 0.0
+    c["cash"] -= einsatz
     c["pos"] = {"richtung": richtung, "hebel": HEBEL, "einstieg": preis, "menge": menge,
                 "marge": marge, "einsatz": einsatz, "liq": liq, "seit": zeit.isoformat(),
                 "geprueft": int(zeit.timestamp())}
@@ -280,11 +298,12 @@ def stop_nachruesten(pos, k, abstand, preis):
     setze_stop(pos, bester, abstand)
 
 
-def schliessen(c, preis):
+def schliessen(c, preis, spar=0.0):
     pos = c["pos"]
     erloes = max(0.0, pos["marge"] + gewinn(pos, preis) - pos["menge"] * preis * GEBUEHR)
-    c["cash"] = erloes
+    c["cash"] += erloes
     c["pos"] = None
+    sparen(c, erloes - pos["einsatz"], spar)
     return erloes, erloes - pos["einsatz"]
 
 
@@ -325,7 +344,8 @@ def main():
     else:
         aktiv["stop"] = None
     cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
-           "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART}
+           "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART,
+           "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE}
     stile_neu = STIL_LERNEN and "stile" not in lern     # neue Funktion: gleich beim ersten Lauf lernen
     if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu):
         try:
@@ -399,9 +419,11 @@ def main():
                 if fill is not None and not hinter_liq:
                     im_plus = fill > pos["einstieg"] if pos["richtung"] == "LONG" else fill < pos["einstieg"]
                     art = "Trailing-Stop" if im_plus else "Stop-Loss"
-                    erloes, erg = schliessen(c, fill)
+                    vorher = c.get("gespart", 0.0)
+                    erloes, erg = schliessen(c, fill, SPARQUOTE)
                     trade(name, pos["richtung"].capitalize() + " " + art, fill, erloes, erg, pos["hebel"])
-                    meldungen.append(f"🛑 {name} {pos['richtung']} {art} bei {euro(fill)}: {'+' if erg >= 0 else ''}{euro(erg)}")
+                    meldungen.append(f"🛑 {name} {pos['richtung']} {art} bei {euro(fill)}: {'+' if erg >= 0 else ''}{euro(erg)}"
+                                     + spar_text(c.get("gespart", 0.0) - vorher))
                     c["stop_sperre"] = pos["richtung"]
                     pos = None
             if pos and pos["liq"]:
@@ -412,7 +434,7 @@ def main():
                     meldungen.append(f"💥 {name} {pos['richtung']} {pos['hebel']}x LIQUIDIERT bei "
                                      f"{euro(pos['liq'])} – Einsatz {euro(pos['einsatz'])} ist weg")
                     alarm = True
-                    c["pos"], c["cash"] = None, 0.0
+                    c["pos"] = None      # nur der Einsatz ist weg, der Rest vom Guthaben bleibt
                     pos = None
             if pos:
                 pos["geprueft"] = ts
@@ -422,11 +444,11 @@ def main():
         if soll and soll != c.get("stil", "traden"):
             alt_stil = c.get("stil", "traden")
             if pos:
-                erloes, erg = schliessen(c, preis)
+                erloes, erg = schliessen(c, preis, SPARQUOTE)
                 trade(name, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
                 pos = None
             if c.get("invest"):
-                erloes, erg = verkaufe_invest(c, preis)
+                erloes, erg = verkaufe_invest(c, preis, SPARQUOTE)
                 trade(name, "Investment verkauft", preis, erloes, erg, 1)
             c["stil"] = soll
             c.pop("stop_sperre", None)
@@ -460,18 +482,30 @@ def main():
         gegen = pos and ((pos["richtung"] == "LONG" and ab >= mehrheit) or
                          (pos["richtung"] == "SHORT" and auf >= mehrheit))
         if gegen:
-            erloes, erg = schliessen(c, preis)
+            vorher = c.get("gespart", 0.0)
+            erloes, erg = schliessen(c, preis, SPARQUOTE)
             trade(name, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
-            meldungen.append(f"⚪ {name} {pos['richtung']} geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}")
+            meldungen.append(f"⚪ {name} {pos['richtung']} geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}"
+                             + spar_text(c.get("gespart", 0.0) - vorher))
             pos = None
+        # Höchststand des Coins merken (für die Verlust-Bremse)
+        wert_jetzt = wert_coin(c, preis)
+        c["hoch"] = max(c.get("hoch", wert_jetzt), wert_jetzt)
         if stil == "investieren":
             ziel = None                      # reiner Investor: kein Traden
+        einsatz = 0.0
         if not pos and ziel and ziel != c.get("stop_sperre") and c["cash"] > 1:
-            einsatz = eroeffnen(c, ziel, preis, zeit, abstand)
+            einig = (auf if ziel == "LONG" else ab) / len(trends)
+            rueck = 1 - wert_jetzt / c["hoch"] if c["hoch"] > 0 else 0.0
+            einsatz = lernen.einsatz_berechnen(c["cash"], preis, abstand, einig, rueck, cfg)
+        if einsatz >= 1:
+            guthaben = c["cash"]
+            einsatz = eroeffnen(c, ziel, preis, zeit, abstand, einsatz)
             trade(name, ziel.capitalize() + " eröffnet", preis, einsatz)
             pfeil = "🟢" if ziel == "LONG" else "🔴"
             stop_text = f", Stop {euro(c['pos']['stop'])}" if c["pos"].get("stop") else ""
-            meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} bei {euro(preis)}{stop_text}")
+            meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} ({round(einsatz / guthaben * 100)} % vom Guthaben) "
+                             f"bei {euro(preis)}{stop_text}")
 
         for alt in ("ema_schnell", "ema_langsam"):
             c.pop(alt, None)
@@ -488,7 +522,9 @@ def main():
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
                   "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
                   "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg,
-                  "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN})
+                  "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN,
+                  "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE,
+                  "gespart": round(sum(c.get("gespart", 0.0) for c in depot["coins"].values()), 2)})
 
     plus = wert - depot["start_kapital"]
     if meldungen:
@@ -499,7 +535,7 @@ def main():
     if zeit.hour >= TAGESBILANZ_UM_UTC and depot.get("letzte_tagesbilanz") != heute:
         push("Tagesbilanz Spielgeld-Bot",
              f"Depot: {euro(wert)} ({'+' if plus >= 0 else ''}{euro(plus)})\n"
-             f"Nur halten waere: {euro(halten)}", tags="bar_chart")
+             f"Nur halten waere: {euro(halten)}\nSpartopf: {euro(depot['gespart'])}", tags="bar_chart")
         depot["letzte_tagesbilanz"] = heute
 
     os.makedirs(os.path.dirname(DATEI), exist_ok=True)

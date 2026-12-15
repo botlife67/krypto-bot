@@ -82,6 +82,7 @@ tr.neu td{animation:fu 2.5s}
 .mt{margin-top:var(--gap)}
 .lern td,.lern th{padding:6px;font-size:13px}
 .lern tr.akt td{background:rgba(59,130,246,.12)}
+.lern td.wahl{background:rgba(59,130,246,.16);font-weight:800}.stilpill{display:inline-block;font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px;background:rgba(34,211,238,.14);color:#22d3ee;margin-bottom:6px}
 .hist{font-size:13px;color:var(--muted);margin-top:8px;line-height:1.6}
 /* Tablet */
 @media (max-width:1100px){.mini .mc{height:120px}}
@@ -175,6 +176,9 @@ tr.neu td{animation:fu 2.5s}
     <div class="ch"><div class="lbl">&#129504; Bot-Gehirn &middot; lernt t&auml;glich selbst</div><div class="ks num" id="l_info"></div></div>
     <div class="tfs" id="l_aktiv"></div>
     <div class="ks" id="l_text" style="margin:6px 0 10px"></div>
+    <div id="l_stile" style="display:none;margin-bottom:12px"><div class="lbl" style="margin-bottom:6px">Stil pro Coin &middot; Ergebnis in der Pr&uuml;fphase</div>
+      <div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>&#9889; Traden</th><th>&#128200; Investieren</th><th>&#128256; Beides</th><th>Gew&auml;hlt</th></tr></thead><tbody id="l_stil_tab"></tbody></table></div>
+      <div class="ks" style="margin-top:6px">Bewertet wird Gewinn minus Risiko (halber gr&ouml;&szlig;ter R&uuml;ckgang zwischendurch). Gewechselt wird nur, wenn ein Stil in der Lernphase vorne lag und in der Pr&uuml;fphase klar besser war.</div></div>
     <div class="tw"><table class="lern"><thead><tr><th>Einstellung</th><th>Lernphase</th><th>Pr&uuml;fphase</th><th></th></tr></thead><tbody id="l_tab"><tr><td colspan="4" class="muted">Lernt beim n&auml;chsten Bot-Lauf zum ersten Mal.</td></tr></tbody></table></div>
     <div class="hist" id="l_hist"></div>
   </div>
@@ -295,6 +299,8 @@ function setzeMarker() {
     if (a === "Long eröffnet" || a === "Kauf") { x.position = "belowBar"; x.color = "#00e396"; x.shape = "arrowUp"; x.text = "LONG " + h; }
     else if (a === "Short eröffnet") { x.position = "aboveBar"; x.color = "#ff4d6d"; x.shape = "arrowDown"; x.text = "SHORT " + h; }
     else if (a === "Liquidation") { x.position = "aboveBar"; x.color = "#f59e0b"; x.shape = "square"; x.text = "LIQUIDIERT"; }
+    else if (a === "Investiert") { x.position = "belowBar"; x.color = "#22d3ee"; x.shape = "arrowUp"; x.text = "INVEST"; }
+    else if (a === "Investment verkauft") { x.position = "aboveBar"; x.color = "#22d3ee"; x.shape = "circle"; x.text = "VERKAUFT"; }
     else if (a.indexOf(" Stop-Loss") > 0 || a.indexOf(" Trailing-Stop") > 0) { x.position = a.indexOf("Short") === 0 ? "belowBar" : "aboveBar"; x.color = "#c084fc"; x.shape = "square"; x.text = a.indexOf("Trailing") > 0 ? "TRAIL-STOP" : "STOP"; }
     else { x.position = a === "Short geschlossen" ? "belowBar" : "aboveBar"; x.color = "#9aa3b2"; x.shape = "circle"; x.text = "ZU"; }
     return x;
@@ -463,7 +469,8 @@ function tfHtml(c) {
   }).join("");
 }
 function badge(c) {
-  if (c.pos) return {k: c.pos.richtung === "LONG" ? "L" : "S", t: (c.pos.richtung === "LONG" ? "▲ LONG " : "▼ SHORT ") + c.pos.hebel + "x"};
+  if (c.pos) return {k: c.pos.richtung === "LONG" ? "L" : "S", t: (c.pos.richtung === "LONG" ? "▲ LONG " : "▼ SHORT ") + c.pos.hebel + "x" + (c.invest ? " + 📈" : "")};
+  if (c.invest) return {k: "L", t: "📈 INVESTIERT"};
   if (c.pleite) return {k: "X", t: "💀 PLEITE"};
   return {k: "N", t: "WARTET"};
 }
@@ -479,7 +486,12 @@ function zeigeCoins() {
 }
 
 function gewinn(pos, p) { return pos.menge * (pos.richtung === "LONG" ? p - pos.einstieg : pos.einstieg - p); }
-function coinWert(c, p) { return c.pos ? c.cash + Math.max(0, c.pos.marge + gewinn(c.pos, p)) : c.cash; }
+function coinWert(c, p) {
+  var w = c.cash + (c.invest ? c.invest.menge * p : 0);
+  if (c.pos) w += Math.max(0, c.pos.marge + gewinn(c.pos, p));
+  return w;
+}
+var STIL = {traden: "⚡ Traden", investieren: "📈 Investieren", beides: "🔀 Beides"};
 
 function zeigeSignal() {
   var d = S.depot; if (!d) return;
@@ -496,7 +508,13 @@ function zeigeSignal() {
   else if (c.pos) txt = "Der Bot bleibt " + c.pos.richtung + ", bis die Mehrheit der Charts dagegen zeigt" + (c.pos.stop ? " oder der Stop-Loss greift. Läuft der Kurs in die richtige Richtung, zieht der Bot den Stop automatisch nach." : ".");
   else if (c.stop_sperre) txt = "Der Stop-Loss hat ausgelöst. Der Bot geht erst wieder " + c.stop_sperre + ", wenn das Signal einmal weg war und neu entsteht.";
   else txt = "Der Bot steigt erst ein, wenn " + (noetig === anz ? "alle " + anz : noetig + " von " + anz) + " Charts in dieselbe Richtung zeigen.";
+  var stil = d.stil_lernen ? (c.stil || "traden") : null;
+  if (stil === "investieren" && !c.pleite) txt = "Der Bot hält " + S.coin + " als Investment ohne Hebel, weil Kaufen und Halten zuletzt am besten abgeschnitten hat. Er prüft jeden Tag neu, ob Traden besser wäre.";
+  else if (stil === "beides" && !c.pleite) txt = "Hälfte investiert (ohne Hebel), Hälfte tradet. " + txt;
   $("sigtxt").textContent = txt;
+  var sp = $("stilpill");
+  if (!sp) { sp = document.createElement("div"); sp.id = "stilpill"; sp.className = "stilpill"; $("sigtxt").parentNode.insertBefore(sp, $("sigtxt")); }
+  sp.style.display = stil ? "" : "none"; sp.textContent = stil ? "Stil: " + STIL[stil] : "";
   var pos = c.pos, zeilen;
   if (pos) {
     zeilen =
@@ -510,14 +528,29 @@ function zeigeSignal() {
       '<div class="row"><span class="muted">Gewinn jetzt</span><b class="num" id="pos_pnl">-</b></div>' +
       '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">-</b></div>';
   } else {
-    zeilen = '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
+    zeilen = "";
+  }
+  if (c.invest) {
+    zeilen += '<div class="row"><span class="muted">📈 Investiert</span><b class="num">' + eur(c.invest.einsatz) + '</b></div>' +
+      '<div class="row"><span class="muted">Kaufkurs</span><span class="num">' + kurs(c.invest.einstieg) + '</span></div>' +
+      '<div class="row"><span class="muted">Investment jetzt</span><b class="num" id="pos_inv">-</b></div>';
+  }
+  if (!pos) {
+    zeilen += '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
+    if (c.invest) zeilen += '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">-</b></div>';
   }
   $("pos").innerHTML = zeilen;
   livePosition();
 }
 function livePosition() {
   var d = S.depot; if (!d) return;
-  var c = d.coins[S.coin], pos = c && c.pos; if (!pos || !$("pos_pnl")) return;
+  var c = d.coins[S.coin], pos = c && c.pos;
+  if (c && c.invest && $("pos_inv")) {
+    var pi = S.px[S.coin] || c.preis, iw = c.invest.menge * pi, ig = iw - c.invest.einsatz;
+    setzeKpi("pos_inv", eur(iw) + " (" + vz(ig) + zahl(ig / c.invest.einsatz * 100) + " %)", iw, ig);
+    if (!pos && $("pos_wert")) $("pos_wert").textContent = eur(coinWert(c, pi));
+  }
+  if (!pos || !$("pos_pnl")) return;
   var p = S.px[S.coin] || c.preis, g = gewinn(pos, p) - (pos.einsatz - pos.marge), proz = g / pos.einsatz * 100;
   setzeKpi("pos_pnl", vz(g) + eur(g) + " (" + vz(proz) + zahl(proz) + " %)", g, g);
   $("pos_wert").textContent = eur(coinWert(c, p));
@@ -544,6 +577,8 @@ function zeigeTrades() {
     if (a === "Long eröffnet" || a === "Kauf") tag = '<span class="tag k">▲ LONG</span>';
     else if (a === "Short eröffnet") tag = '<span class="tag v">▼ SHORT</span>';
     else if (a === "Liquidation") tag = '<span class="tag l">💥 LIQUIDIERT</span>';
+    else if (a === "Investiert") tag = '<span class="tag k">📈 INVESTIERT</span>';
+    else if (a === "Investment verkauft") tag = '<span class="tag z">📈 VERKAUFT</span>';
     else if (a.indexOf(" Stop-Loss") > 0 || a.indexOf(" Trailing-Stop") > 0) tag = '<span class="tag s">🛑 ' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + (a.indexOf("Trailing") > 0 ? " TRAIL-STOP" : " STOP") + "</span>";
     else tag = '<span class="tag z">' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + " ZU</span>";
     var erg = t.ergebnis === undefined ? '<span class="muted">-</span>'
@@ -597,6 +632,15 @@ function zeigeLernen() {
   $("l_tab").innerHTML = (l.tabelle || []).map(function (t) {
     var akt = t.schnell === a.schnell && t.langsam === a.langsam && t.einstieg === a.einstieg && (a.stop === undefined || t.stop === a.stop);
     return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + '</td><td data-l="">' + (akt ? "✔ aktiv" : "") + "</td></tr>";
+  }).join("");
+  var st = l.stile, box = $("l_stile");
+  box.style.display = st && S.depot.stil_lernen ? "" : "none";
+  if (st) $("l_stil_tab").innerHTML = Object.keys(st).filter(function (n) { return S.depot.coins[n] && S.depot.coins[n].aktiv !== false; }).map(function (n) {
+    var e = st[n], zellen = ["traden", "investieren", "beides"].map(function (s) {
+      var w = e.werte[s].pruef, proz = (w.ende - 1) * 100;
+      return '<td data-l="' + STIL[s] + '"' + (e.stil === s ? ' class="wahl"' : "") + '><b class="num ' + (proz >= 0 ? "up" : "down") + '">' + vz(proz) + zahl(proz) + ' %</b><br><span class="muted" style="font-size:11px">Rückgang ' + zahl(w.dd * 100) + " %</span></td>";
+    }).join("");
+    return '<tr><td data-l="Coin"><b>' + n + "</b></td>" + zellen + '<td data-l="Gewählt">' + STIL[e.stil] + (e.wechsel ? " 🔄" : "") + "</td></tr>";
   }).join("");
   $("l_hist").innerHTML = (l.historie || []).slice(-5).reverse().map(function (h) {
     return zeit(h.zeit) + " – " + (h.wechsel ? "<b>gewechselt</b> auf " : "beibehalten: ") + einstText(h.aktiv);

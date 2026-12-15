@@ -128,7 +128,7 @@ tr.neu td{animation:fu 2.5s}
     <div class="card"><div class="lbl">Depotwert</div><div class="kv num" id="k_wert">&ndash;</div><div class="ks num" id="k_start">&ndash;</div></div>
     <div class="card"><div class="lbl">Gewinn / Verlust</div><div class="kv num" id="k_plus">&ndash;</div><div class="ks num" id="k_proz">&ndash;</div></div>
     <div class="card"><div class="lbl">Bot vs. nur halten</div><div class="kv num" id="k_diff">&ndash;</div><div class="ks num" id="k_halten">&ndash;</div></div>
-    <div class="card"><div class="lbl">N&auml;chster Bot-Lauf</div><div class="kv num" id="k_count">--:--</div><div class="ks num" id="k_trades">&ndash;</div></div>
+    <div class="card"><div class="lbl">Letzter Bot-Lauf</div><div class="kv num" id="k_count">--</div><div class="ks num" id="k_trades">&ndash;</div></div>
   </div>
   <div class="warn" id="warn"></div>
 
@@ -603,7 +603,6 @@ function sekunde() {
   var jetzt = new Date();
   $("uhr").textContent = zz(jetzt.getHours()) + ":" + zz(jetzt.getMinutes()) + ":" + zz(jetzt.getSeconds());
   var rest = Math.floor((naechsterLauf(jetzt) - jetzt) / 1000);
-  $("k_count").textContent = zz(Math.floor(rest / 60)) + ":" + zz(rest % 60);
   poll();
   var d = S.depot, w = liveWerte(); if (!w) return;
   setzeKpi("k_wert", eur(w.wert), w.wert, w.plus);
@@ -614,10 +613,13 @@ function sekunde() {
   setzeKpi("k_diff", vz(diff) + eur(diff), diff, diff);
   $("k_halten").textContent = "Nur halten: " + eur(w.halten);
   $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start);
-  $("k_trades").textContent = "Prüft 3 Charts & handelt · zuletzt " + zeit(d.letzter_lauf);
+  var vor = Math.floor((Date.now() - Date.parse(d.letzter_lauf)) / 6e4), kc = $("k_count");
+  kc.textContent = vor < 1 ? "gerade eben" : (vor < 120 ? "vor " + vor + " Min." : "vor " + Math.floor(vor / 60) + " Std.");
+  kc.style.color = vor <= 30 ? "var(--up)" : (vor <= 150 ? "var(--orange)" : "var(--down)");
+  $("k_trades").textContent = "Geplant alle 15 Min. · GitHub startet oft später";
   livePosition();
   var alter = (Date.now() - Date.parse(d.letzter_lauf)) / 6e4, wa = $("warn");
-  if (alter > 75) { wa.style.display = "block"; wa.textContent = "⚠️ Der Bot ist seit " + Math.floor(alter) + " Minuten nicht gelaufen. Schau bei GitHub unter „Actions“ nach."; }
+  if (alter > 240) { wa.style.display = "block"; wa.textContent = "⚠️ Der Bot ist seit " + Math.floor(alter / 60) + " Stunden nicht gelaufen. Das ist ungewöhnlich lang – sag Claude Bescheid."; }
   else wa.style.display = "none";
 }
 

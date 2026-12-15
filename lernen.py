@@ -14,6 +14,13 @@ sich auf Zufälle aus der Vergangenheit einzuschießen.
 Der Backtest benutzt dieselben Stop-Loss-Regeln wie der echte Bot. Der Bot lernt
 also auch, wie weit weg sein Stop sein sollte (gemessen in ATR = typische
 Schwankung einer 1-Stunden-Kerze).
+
+Zusätzlich entscheidet er für jeden Coin seinen STIL:
+  traden       Long/Short mit Hebel und Stop-Loss
+  investieren  Coin kaufen und halten, ohne Hebel
+  beides       Hälfte investiert, Hälfte tradet
+Bewertet wird Gewinn minus Risiko (halber größter Rückgang zwischendurch). So kann
+auch "beides" gewinnen, wenn es fast so viel bringt, aber ruhiger läuft.
 """
 
 # Welche Einstellungen der Bot ausprobiert
@@ -22,6 +29,8 @@ STIMMEN_OPTIONEN = [2, 3]                              # so viele Charts müssen
 MINDEST_VORSPRUNG = 0.005                              # in der Prüfphase mind. 0,5 % besser
 STOP_OPTIONEN = [1.5, 2.5, 4.0]                        # Stop-Abstand in ATR (eng, mittel, weit)
 ATR_KERZEN = 14                                        # ATR = Durchschnitt der letzten 14 Kerzen
+STILE = ["traden", "investieren", "beides"]            # zwischen diesen Stilen wählt der Bot pro Coin
+RISIKO_GEWICHT = 0.5                                   # Bewertung = Gewinn - 0,5 x größter Rückgang
 
 
 def ema_reihe(werte, n):
@@ -75,10 +84,11 @@ def trend_reihe(kerzen, minuten, schnell, langsam):
     return [(kerzen[i]["t"] + sek, a[i] > b[i]) for i in range(len(schluss))]
 
 
-def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=None):
+def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=None, kurve=None):
     """Spielt die Regeln des Bots für einen Coin zwischen 'von' und 'bis' durch.
     Startkapital 1.0 – zurück kommt das Endkapital (1.05 = +5 %).
-    stop = Stop-Abstand in ATR (None = ohne Stop-Loss)."""
+    stop = Stop-Abstand in ATR (None = ohne Stop-Loss).
+    kurve = Liste, in die der Depotwert nach jeder Kerze geschrieben wird (Zeit, Wert)."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek_kurz = zeitrahmen[kurz] * 60
     reihen = {tf: trend_reihe(alle[tf], m, schnell, langsam) for tf, m in zeitrahmen.items()}
@@ -144,6 +154,12 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
                 abst = stop * atr[zeiger[stop_tf]]
                 pos.update({"abst": abst, "ext": preis, "stop": preis - abst if ziel == "L" else preis + abst})
             cash = 0.0
+        if kurve is not None:
+            wert = cash
+            if pos:
+                diff = preis - pos["ein"] if pos["r"] == "L" else pos["ein"] - preis
+                wert += max(0.0, pos["marge"] + pos["menge"] * diff)
+            kurve.append((jetzt, wert))
 
     if pos and letzter:
         diff = letzter - pos["ein"] if pos["r"] == "L" else pos["ein"] - letzter
@@ -151,7 +167,64 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
     return cash
 
 
-def lerne(kerzen, zeitrahmen, aktiv, cfg):
+def invest_test(alle, zeitrahmen, von, bis, cfg, kurve=None):
+    """Kaufen und halten zwischen 'von' und 'bis', ohne Hebel. Startkapital 1.0."""
+    kurz = min(zeitrahmen, key=zeitrahmen.get)
+    sek = zeitrahmen[kurz] * 60
+    g = cfg["gebuehr"]
+    erster = letzter = None
+    for k in alle[kurz][:-1]:
+        jetzt = k["t"] + sek
+        if jetzt <= von or jetzt > bis:
+            continue
+        if erster is None:
+            erster = k["c"]
+        letzter = k["c"]
+        if kurve is not None:
+            kurve.append((jetzt, (1 - g) * letzter / erster))
+    return (1 - g) * letzter / erster * (1 - g) if erster else 1.0
+
+
+def rueckgang(kurve):
+    """Größter Rückgang vom Höchststand (0.1 = -10 %)."""
+    spitze, dd = None, 0.0
+    for _, w in kurve:
+        spitze = w if spitze is None else max(spitze, w)
+        if spitze > 0:
+            dd = max(dd, (spitze - w) / spitze)
+    return dd
+
+
+def stil_test(alle, zeitrahmen, p, von, bis, cfg):
+    """Alle drei Stile für einen Coin: Endwert, größter Rückgang und Bewertung."""
+    k_t, k_i = [], []
+    t = backtest(alle, zeitrahmen, p["schnell"], p["langsam"], p["einstieg"], von, bis, cfg, p.get("stop"), k_t)
+    i = invest_test(alle, zeitrahmen, von, bis, cfg, k_i)
+    inv = dict(k_i)
+    k_b = [(z, (w + inv[z]) / 2) for z, w in k_t if z in inv]
+    out = {}
+    for stil, ende, kurve in (("traden", t, k_t), ("investieren", i, k_i), ("beides", (t + i) / 2, k_b)):
+        dd = rueckgang(kurve)
+        out[stil] = {"ende": round(ende, 5), "dd": round(dd, 4), "note": round(ende - 1 - RISIKO_GEWICHT * dd, 5)}
+    return out
+
+
+def lerne_stile(kerzen, zeitrahmen, p, cfg, stile, start, mitte, ende):
+    """Sucht für jeden Coin den passenden Stil. Gewechselt wird nur, wenn der neue Stil
+    in der Lernphase vorne lag UND in der Prüfphase klar besser war als der alte."""
+    ergebnis = {}
+    for name, k in kerzen.items():
+        lern = stil_test(k, zeitrahmen, p, start, mitte, cfg)
+        pruef = stil_test(k, zeitrahmen, p, mitte, ende, cfg)
+        alt = (stile or {}).get(name, "traden")
+        bester = max(STILE, key=lambda s: lern[s]["note"])
+        wechsel = bester != alt and pruef[bester]["note"] > pruef[alt]["note"] + MINDEST_VORSPRUNG
+        ergebnis[name] = {"stil": bester if wechsel else alt, "vorher": alt, "wechsel": wechsel,
+                          "werte": {s: {"lern": lern[s], "pruef": pruef[s]} for s in STILE}}
+    return ergebnis
+
+
+def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None):
     """kerzen: {coin: {zeitrahmen: [kerzen]}}. Gibt das Lernergebnis zurück."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek = zeitrahmen[kurz] * 60
@@ -174,7 +247,9 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg):
     bester = max(tabelle, key=lambda t: t["lern"])
     wechsel = not gleich(bester, aktuell) and bester["pruef"] > aktuell["pruef"] + MINDEST_VORSPRUNG
     neu = bester if wechsel else aktuell
+    stil_erg = lerne_stile(kerzen, zeitrahmen, neu, cfg, stile, start, mitte, ende)
     return {
+        "stile": stil_erg,
         "aktiv": {"schnell": neu["schnell"], "langsam": neu["langsam"], "einstieg": neu["einstieg"], "stop": neu["stop"]},
         "wechsel": wechsel, "bester": bester, "vorher": aktuell,
         "tabelle": sorted(tabelle, key=lambda t: -t["lern"]),

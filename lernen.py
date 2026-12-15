@@ -84,23 +84,55 @@ def trend_reihe(kerzen, minuten, schnell, langsam):
     return [(kerzen[i]["t"] + sek, a[i] > b[i]) for i in range(len(schluss))]
 
 
+def einsatz_berechnen(cash, preis, stop_abst, einig, rueckgang, cfg):
+    """Wie viel Geld der Bot in einen Trade steckt (mal mehr, mal weniger):
+    - so viel, dass ein Stop-Loss höchstens cfg['risiko'] (z. B. 2 %) vom Guthaben kostet
+      -> ruhiger Markt (Stop nah): mehr Einsatz, wilder Markt (Stop weit): weniger
+    - sind nicht alle Charts einig: nur 60 % davon
+    - liegt der Coin unter seinem Höchststand: Bremse (-10 % -> halb, -20 % -> Viertel)
+    Ohne cfg['risiko'] setzt er wie früher alles ein."""
+    if not cfg.get("risiko"):
+        return cash
+    faktor = 1.0 if einig >= 0.999 else 0.6
+    if rueckgang > 0.20:
+        faktor *= 0.25
+    elif rueckgang > 0.10:
+        faktor *= 0.5
+    stop_rel = stop_abst / preis if stop_abst else 0.05
+    groesse = cash * cfg["risiko"] * faktor / (stop_rel + 2 * cfg["gebuehr"])
+    return max(0.0, min(cash, groesse / cfg["hebel"]))
+
+
 def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=None, kurve=None):
     """Spielt die Regeln des Bots für einen Coin zwischen 'von' und 'bis' durch.
-    Startkapital 1.0 – zurück kommt das Endkapital (1.05 = +5 %).
+    Startkapital 1.0 – zurück kommt das Endkapital (1.05 = +5 %), Spartopf eingerechnet.
     stop = Stop-Abstand in ATR (None = ohne Stop-Loss).
     kurve = Liste, in die der Depotwert nach jeder Kerze geschrieben wird (Zeit, Wert)."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek_kurz = zeitrahmen[kurz] * 60
     reihen = {tf: trend_reihe(alle[tf], m, schnell, langsam) for tf, m in zeitrahmen.items()}
     stop_tf = cfg.get("stop_chart", "1h") if cfg.get("stop_chart", "1h") in zeitrahmen else kurz
-    atr = atr_reihe(alle[stop_tf]) if stop else None
+    atr = atr_reihe(alle[stop_tf])
     sperre = None   # nach einem Stop: erst wieder rein, wenn das Signal einmal weg war
     zeiger = {tf: -1 for tf in zeitrahmen}
     anzahl = len(zeitrahmen)
     mehrheit = anzahl // 2 + 1
-    hebel, gebuehr = cfg["hebel"], cfg["gebuehr"]
+    hebel, gebuehr, spar = cfg["hebel"], cfg["gebuehr"], cfg.get("sparquote") or 0.0
     halte = cfg["haltekosten"] * sek_kurz / 3600
-    cash, pos, letzter = 1.0, None, None
+    cash, gespart, pos, letzter, hoch = 1.0, 0.0, None, None, 1.0
+
+    def wert_pos(p, kurs):
+        diff = kurs - p["ein"] if p["r"] == "L" else p["ein"] - kurs
+        return max(0.0, p["marge"] + p["menge"] * diff)
+
+    def schliessen(p, kurs):
+        nonlocal cash, gespart
+        erloes = max(0.0, wert_pos(p, kurs) - p["menge"] * kurs * gebuehr)
+        cash += erloes
+        if spar and erloes > p["einsatz"]:
+            s = (erloes - p["einsatz"]) * spar     # Teil vom Gewinn wandert in den Spartopf
+            cash -= s
+            gespart += s
 
     for k in alle[kurz][:-1]:
         jetzt = k["t"] + sek_kurz
@@ -122,14 +154,13 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
                 hinter_liq = fill is not None and pos["liq"] and (
                     (pos["r"] == "L" and fill <= pos["liq"]) or (pos["r"] == "S" and fill >= pos["liq"]))
                 if fill is not None and not hinter_liq:
-                    diff = fill - pos["ein"] if pos["r"] == "L" else pos["ein"] - fill
-                    cash = max(0.0, pos["marge"] + pos["menge"] * diff - pos["menge"] * fill * gebuehr)
+                    schliessen(pos, fill)
                     sperre, pos = pos["r"], None
             if pos:
                 getroffen = pos["liq"] and ((pos["r"] == "L" and k["l"] <= pos["liq"]) or
                                             (pos["r"] == "S" and k["h"] >= pos["liq"]))
                 if getroffen or pos["marge"] <= pos["einsatz"] * cfg["restmarge"]:
-                    cash, pos = 0.0, None
+                    pos = None       # Einsatz weg, der Rest vom Guthaben bleibt
                     continue
 
         auf = sum(reihen[tf][zeiger[tf]][1] for tf in reihen)
@@ -138,33 +169,32 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
         if sperre and ziel != sperre:
             sperre = None
         if pos and ((pos["r"] == "L" and ab >= mehrheit) or (pos["r"] == "S" and auf >= mehrheit)):
-            diff = preis - pos["ein"] if pos["r"] == "L" else pos["ein"] - preis
-            cash = max(0.0, pos["marge"] + pos["menge"] * diff - pos["menge"] * preis * gebuehr)
+            schliessen(pos, preis)
             pos = None
+        gesamt = cash + gespart + (wert_pos(pos, preis) if pos else 0.0)
+        hoch = max(hoch, gesamt)
         if not pos and cash > 1e-6 and ziel and ziel != sperre:
-            groesse = cash * hebel
-            marge = cash - groesse * gebuehr
-            menge = groesse / preis
-            liq = None
-            if hebel > 1 or ziel == "S":
-                abstand = (1 - cfg["restmarge"]) * marge / menge
-                liq = preis - abstand if ziel == "L" else preis + abstand
-            pos = {"r": ziel, "ein": preis, "menge": menge, "marge": marge, "einsatz": cash, "liq": liq}
-            if stop:
-                abst = stop * atr[zeiger[stop_tf]]
-                pos.update({"abst": abst, "ext": preis, "stop": preis - abst if ziel == "L" else preis + abst})
-            cash = 0.0
+            abst = stop * atr[zeiger[stop_tf]] if stop else None
+            einig = (auf if ziel == "L" else ab) / anzahl
+            einsatz = einsatz_berechnen(cash, preis, abst, einig, 1 - gesamt / hoch, cfg)
+            if einsatz > 1e-6:
+                groesse = einsatz * hebel
+                marge = einsatz - groesse * gebuehr
+                menge = groesse / preis
+                liq = None
+                if hebel > 1 or ziel == "S":
+                    abstand = (1 - cfg["restmarge"]) * marge / menge
+                    liq = preis - abstand if ziel == "L" else preis + abstand
+                pos = {"r": ziel, "ein": preis, "menge": menge, "marge": marge, "einsatz": einsatz, "liq": liq}
+                if abst:
+                    pos.update({"abst": abst, "ext": preis, "stop": preis - abst if ziel == "L" else preis + abst})
+                cash -= einsatz
         if kurve is not None:
-            wert = cash
-            if pos:
-                diff = preis - pos["ein"] if pos["r"] == "L" else pos["ein"] - preis
-                wert += max(0.0, pos["marge"] + pos["menge"] * diff)
-            kurve.append((jetzt, wert))
+            kurve.append((jetzt, cash + gespart + (wert_pos(pos, preis) if pos else 0.0)))
 
     if pos and letzter:
-        diff = letzter - pos["ein"] if pos["r"] == "L" else pos["ein"] - letzter
-        cash = max(0.0, pos["marge"] + pos["menge"] * diff - pos["menge"] * letzter * gebuehr)
-    return cash
+        schliessen(pos, letzter)
+    return cash + gespart
 
 
 def invest_test(alle, zeitrahmen, von, bis, cfg, kurve=None):

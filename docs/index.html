@@ -77,7 +77,7 @@ th{text-align:left;font-size:11px;text-transform:uppercase;letter-spacing:1px;co
 td{padding:9px 6px;border-bottom:1px solid rgba(30,39,56,.6);white-space:nowrap}
 tr.neu td{animation:fu 2.5s}
 .tag{font-size:11px;font-weight:900;padding:3px 8px;border-radius:99px}
-.tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}.tag.z{background:rgba(125,135,153,.16);color:#c3cad6}.tag.l{background:rgba(245,158,11,.18);color:var(--orange)}
+.tag.k{background:rgba(0,227,150,.14);color:var(--up)}.tag.v{background:rgba(255,77,109,.14);color:var(--down)}.tag.z{background:rgba(125,135,153,.16);color:#c3cad6}.tag.l{background:rgba(245,158,11,.18);color:var(--orange)}.tag.s{background:rgba(192,132,252,.16);color:#c084fc}
 .foot{text-align:center;font-size:12px;color:var(--muted);margin-top:14px}
 .mt{margin-top:var(--gap)}
 .lern td,.lern th{padding:6px;font-size:13px}
@@ -150,6 +150,7 @@ tr.neu td{animation:fu 2.5s}
         <span style="--c:#ff4d6d">&#9660; Short</span>
         <span style="--c:#7d8799">&#9679; Geschlossen</span>
         <span style="--c:#f59e0b">&#9632; Liquidation</span>
+        <span style="--c:#c084fc">&#9632; Stop-Loss</span>
       </div>
     </div>
     <div class="side">
@@ -294,6 +295,7 @@ function setzeMarker() {
     if (a === "Long eröffnet" || a === "Kauf") { x.position = "belowBar"; x.color = "#00e396"; x.shape = "arrowUp"; x.text = "LONG " + h; }
     else if (a === "Short eröffnet") { x.position = "aboveBar"; x.color = "#ff4d6d"; x.shape = "arrowDown"; x.text = "SHORT " + h; }
     else if (a === "Liquidation") { x.position = "aboveBar"; x.color = "#f59e0b"; x.shape = "square"; x.text = "LIQUIDIERT"; }
+    else if (a.indexOf(" Stop-Loss") > 0 || a.indexOf(" Trailing-Stop") > 0) { x.position = a.indexOf("Short") === 0 ? "belowBar" : "aboveBar"; x.color = "#c084fc"; x.shape = "square"; x.text = a.indexOf("Trailing") > 0 ? "TRAIL-STOP" : "STOP"; }
     else { x.position = a === "Short geschlossen" ? "belowBar" : "aboveBar"; x.color = "#9aa3b2"; x.shape = "circle"; x.text = "ZU"; }
     return x;
   }).filter(function (x) { return x.roh >= erste; }).sort(function (a, b) { return a.time - b.time; });
@@ -306,7 +308,10 @@ function preisLinien(serie, liste, pos, mitLabel) {
   if (!pos) return;
   liste.push(serie.createPriceLine({price: pos.einstieg, color: "#3b82f6", lineWidth: 1, lineStyle: 2, axisLabelVisible: mitLabel, title: mitLabel ? "Einstieg " + pos.richtung : ""}));
   if (pos.liq && mitLabel) liste.push(serie.createPriceLine({price: pos.liq, color: "#f59e0b", lineWidth: 2, lineStyle: 0, axisLabelVisible: true, title: "Liquidation"}));
+  if (pos.stop) liste.push(serie.createPriceLine({price: pos.stop, color: "#c084fc", lineWidth: 2, lineStyle: 2, axisLabelVisible: mitLabel, title: mitLabel ? (stopGezogen(pos) ? "Trailing-Stop" : "Stop-Loss") : ""}));
 }
+function stopGezogen(pos) { return pos.richtung === "LONG" ? pos.stop > pos.stop_start * (1 + 1e-9) : pos.stop < pos.stop_start * (1 - 1e-9); }
+function stopSicher(pos) { return pos.richtung === "LONG" ? pos.stop > pos.einstieg : pos.stop < pos.einstieg; }
 function setzeLinien() {
   var d = S.depot;
   preisLinien(kSerie, S.linien, d && d.coins[S.coin] ? d.coins[S.coin].pos : null, true);
@@ -481,14 +486,15 @@ function zeigeSignal() {
   var c = d.coins[S.coin]; if (!c) return;
   var anz = (d.zeitrahmen || []).length || 1, noetig = d.einstieg_stimmen || anz;
   $("sigcoin").textContent = S.coin;
-  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
+  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.stop_loss ? " · STOP-LOSS" : "") + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
   var b = badge(c), be = $("badge"); be.className = "posbadge " + b.k; be.textContent = b.t;
   $("tfs").innerHTML = tfHtml(c);
   var auf = c.stimmen === undefined ? (c.signal === "KAUFEN" ? anz : 0) : c.stimmen, ab = anz - auf, s = $("sig");
   s.textContent = auf + " von " + anz + " Charts aufwärts"; farbe(s, auf > ab ? 1 : -1);
   var txt;
   if (c.pleite) txt = "Diese Position wurde liquidiert – der Einsatz ist komplett weg. Genau das ist das Risiko beim Hebel.";
-  else if (c.pos) txt = "Der Bot bleibt " + c.pos.richtung + ", bis die Mehrheit der Charts dagegen zeigt.";
+  else if (c.pos) txt = "Der Bot bleibt " + c.pos.richtung + ", bis die Mehrheit der Charts dagegen zeigt" + (c.pos.stop ? " oder der Stop-Loss greift. Läuft der Kurs in die richtige Richtung, zieht der Bot den Stop automatisch nach." : ".");
+  else if (c.stop_sperre) txt = "Der Stop-Loss hat ausgelöst. Der Bot geht erst wieder " + c.stop_sperre + ", wenn das Signal einmal weg war und neu entsteht.";
   else txt = "Der Bot steigt erst ein, wenn " + (noetig === anz ? "alle " + anz : noetig + " von " + anz) + " Charts in dieselbe Richtung zeigen.";
   $("sigtxt").textContent = txt;
   var pos = c.pos, zeilen;
@@ -497,6 +503,8 @@ function zeigeSignal() {
       '<div class="row"><span class="muted">Einsatz</span><b class="num">' + eur(pos.einsatz) + '</b></div>' +
       '<div class="row"><span class="muted">Positionsgröße</span><span class="num">' + eur(pos.einsatz * pos.hebel) + '</span></div>' +
       '<div class="row"><span class="muted">Einstieg</span><span class="num">' + kurs(pos.einstieg) + '</span></div>' +
+      (pos.stop ? '<div class="row"><span class="muted">' + (stopSicher(pos) ? "Trailing-Stop &#128274;" : (stopGezogen(pos) ? "Trailing-Stop" : "Stop-Loss")) + '</span><b class="num" style="color:#c084fc">' + kurs(pos.stop) + '</b></div>' +
+        '<div class="row"><span class="muted">Abstand bis Stop</span><b class="num" id="pos_stop">-</b></div>' : "") +
       '<div class="row"><span class="muted">Liquidation</span><b class="num" style="color:var(--orange)">' + (pos.liq ? kurs(pos.liq) : "keine") + '</b></div>' +
       '<div class="row"><span class="muted">Abstand bis Liq.</span><b class="num" id="pos_abst">-</b></div>' +
       '<div class="row"><span class="muted">Gewinn jetzt</span><b class="num" id="pos_pnl">-</b></div>' +
@@ -513,6 +521,12 @@ function livePosition() {
   var p = S.px[S.coin] || c.preis, g = gewinn(pos, p) - (pos.einsatz - pos.marge), proz = g / pos.einsatz * 100;
   setzeKpi("pos_pnl", vz(g) + eur(g) + " (" + vz(proz) + zahl(proz) + " %)", g, g);
   $("pos_wert").textContent = eur(coinWert(c, p));
+  var st = $("pos_stop");
+  if (pos.stop && st) {
+    var sa = (pos.richtung === "LONG" ? p - pos.stop : pos.stop - p) / p * 100, sicher = stopSicher(pos);
+    st.textContent = (sa > 0 ? zahl(sa) + " %" : "erreicht, wird beim nächsten Lauf ausgeführt") + (sicher ? " · Gewinn gesichert" : "");
+    st.style.color = sicher ? "var(--up)" : (sa < 1 ? "var(--down)" : "var(--orange)");
+  }
   var a = $("pos_abst");
   if (pos.liq) {
     var abst = Math.abs(pos.liq - p) / p * 100;
@@ -530,6 +544,7 @@ function zeigeTrades() {
     if (a === "Long eröffnet" || a === "Kauf") tag = '<span class="tag k">▲ LONG</span>';
     else if (a === "Short eröffnet") tag = '<span class="tag v">▼ SHORT</span>';
     else if (a === "Liquidation") tag = '<span class="tag l">💥 LIQUIDIERT</span>';
+    else if (a.indexOf(" Stop-Loss") > 0 || a.indexOf(" Trailing-Stop") > 0) tag = '<span class="tag s">🛑 ' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + (a.indexOf("Trailing") > 0 ? " TRAIL-STOP" : " STOP") + "</span>";
     else tag = '<span class="tag z">' + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + " ZU</span>";
     var erg = t.ergebnis === undefined ? '<span class="muted">-</span>'
       : '<b class="num ' + (t.ergebnis >= 0 ? "up" : "down") + '">' + vz(t.ergebnis) + eur(t.ergebnis) + "</b>";
@@ -567,17 +582,20 @@ function zeigeEquity() {
 }
 
 function prozent(x) { var p = (x - 1) * 100; return '<b class="num ' + (p >= 0 ? "up" : "down") + '">' + vz(p) + zahl(p) + " %</b>"; }
-function einstText(t) { return "EMA " + t.schnell + "/" + t.langsam + " · " + t.einstieg + " von 3"; }
+function stopText(x) { return x ? "Stop " + x.toLocaleString("de-DE") + "× ATR" : ""; }
+function einstText(t) { return "EMA " + t.schnell + "/" + t.langsam + " · " + t.einstieg + " von 3" + (t.stop ? " · " + stopText(t.stop) : ""); }
 function zeigeLernen() {
   var l = S.depot && S.depot.lernen;
   if (!l || !l.aktiv) return;
   var a = l.aktiv;
-  $("l_aktiv").innerHTML = '<span class="tf a">Schnell ' + a.schnell + '</span><span class="tf a">Langsam ' + a.langsam + '</span><span class="tf a">' + a.einstieg + ' von 3 Charts</span>';
+  var stopAkt = a.stop || S.depot.stop_atr;
+  $("l_aktiv").innerHTML = '<span class="tf a">Schnell ' + a.schnell + '</span><span class="tf a">Langsam ' + a.langsam + '</span><span class="tf a">' + a.einstieg + ' von 3 Charts</span>' +
+    (stopAkt ? '<span class="tf a">' + stopText(stopAkt) + '</span>' : "");
   var naechst = Math.max(0, (Date.parse(l.zuletzt) + 864e5 - Date.now()) / 36e5);
   $("l_info").textContent = "Zuletzt " + zeit(l.zuletzt) + " · wieder in ca. " + Math.ceil(naechst) + " Std.";
-  $("l_text").textContent = "Getestet an den letzten " + zahl(l.lern_tage + l.pruef_tage) + " Tagen: erste Hälfte zum Lernen, zweite Hälfte zum Prüfen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist.";
+  $("l_text").textContent = "Getestet an den letzten " + zahl(l.lern_tage + l.pruef_tage) + " Tagen: erste Hälfte zum Lernen, zweite Hälfte zum Prüfen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist. Dabei testet er auch, wie weit weg der Stop-Loss sein sollte: 1,5×, 2,5× oder 4× ATR (ATR = typische Schwankung einer 1-Stunden-Kerze).";
   $("l_tab").innerHTML = (l.tabelle || []).map(function (t) {
-    var akt = t.schnell === a.schnell && t.langsam === a.langsam && t.einstieg === a.einstieg;
+    var akt = t.schnell === a.schnell && t.langsam === a.langsam && t.einstieg === a.einstieg && (a.stop === undefined || t.stop === a.stop);
     return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + '</td><td data-l="">' + (akt ? "✔ aktiv" : "") + "</td></tr>";
   }).join("");
   $("l_hist").innerHTML = (l.historie || []).slice(-5).reverse().map(function (h) {

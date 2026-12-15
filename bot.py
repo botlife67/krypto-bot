@@ -5,12 +5,13 @@ Handelt NUR mit virtuellem Geld. Es wird nie echtes Geld bewegt.
 
 Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn alle 15 Minuten):
   1. Kerzen von Kraken holen, für 3 Charts: 15 Min, 1 Std, 4 Std
-  2. Prüfen, ob eine offene Position seit dem letzten Lauf liquidiert wurde
+  2. Stop-Loss prüfen und nachziehen (Trailing-Stop), Liquidation prüfen
   3. Trend in jedem Chart: schneller Durchschnitt (EMA 20) über/unter langsamem (EMA 50)
   4. Einstieg nur, wenn genug Charts dasselbe sagen (Standard: alle 3)
        - alle aufwärts -> LONG  (wettet auf steigende Kurse)
        - alle abwärts  -> SHORT (wettet auf fallende Kurse)
      Ausstieg, sobald die Mehrheit der Charts gegen die Position zeigt
+     oder der Stop-Loss getroffen wird
   5. Depot in docs/data.json speichern (das liest die App)
   6. Push-Nachricht aufs iPhone (App "ntfy")
 """
@@ -46,6 +47,9 @@ HALTEKOSTEN_PRO_STUNDE = 0.00005 # 0,005 %/Std. (= 0,02 % alle 4 Std.) bei Hebel
 RESTMARGE = 0.10                 # Liquidation, wenn nur noch 10 % vom Einsatz übrig sind
 TAGESBILANZ_UM_UTC = 19          # 19 Uhr UTC = 20 Uhr deutsche Winterzeit
 KAPITAL_PRO_COIN = 1000.0 / 3    # so viel Spielgeld bekommt ein neu hinzugefügter Coin
+STOP_LOSS = True                 # jede Position bekommt einen Stop-Loss, der mitwandert (Trailing-Stop)
+STOP_ATR = 2.5                   # Startwert: Abstand = 2,5 x ATR (typische Schwankung einer Kerze), lernt der Bot selbst
+STOP_CHART = "1h"                # auf diesem Chart wird die ATR gemessen
 # ---------------------------------------------------------------------------
 
 # Die Coins kommen aus portfolio.json (wird über die App geändert)
@@ -79,7 +83,7 @@ def hole_kerzen(paar, minuten):
         raise RuntimeError(f"Kraken-Fehler: {daten['error']}")
     ergebnis = daten["result"]
     key = next(k for k in ergebnis if k != "last")
-    return [{"t": int(k[0]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4])}
+    return [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4])}
             for k in ergebnis[key]]
 
 
@@ -93,7 +97,7 @@ def testkerzen(paar, minuten):
     for i in range(300):
         alt = preis
         preis *= math.exp(rnd.gauss(0, 0.004 * math.sqrt(minuten / 15)))
-        out.append({"t": start + i * sek, "h": max(alt, preis) * 1.002,
+        out.append({"t": start + i * sek, "o": alt, "h": max(alt, preis) * 1.002,
                     "l": min(alt, preis) * 0.996, "c": round(preis, 6)})
     return out
 
@@ -184,7 +188,7 @@ def wert_coin(c, preis):
     return c["cash"] + max(0.0, c["pos"]["marge"] + gewinn(c["pos"], preis))
 
 
-def eroeffnen(c, richtung, preis, zeit):
+def eroeffnen(c, richtung, preis, zeit, stop_abstand=None):
     einsatz = c["cash"]
     groesse = einsatz * HEBEL
     gebuehr = groesse * GEBUEHR
@@ -198,7 +202,52 @@ def eroeffnen(c, richtung, preis, zeit):
     c["pos"] = {"richtung": richtung, "hebel": HEBEL, "einstieg": preis, "menge": menge,
                 "marge": marge, "einsatz": einsatz, "liq": liq, "seit": zeit.isoformat(),
                 "geprueft": int(zeit.timestamp())}
+    if stop_abstand:
+        setze_stop(c["pos"], preis, stop_abstand)
     return einsatz
+
+
+def setze_stop(pos, bester_kurs, abstand):
+    """Stop-Loss 'abstand' Euro hinter dem besten Kurs seit Einstieg."""
+    stop = bester_kurs - abstand if pos["richtung"] == "LONG" else bester_kurs + abstand
+    pos.update({"stop": stop, "stop_start": stop, "stop_abstand": abstand, "extrem": bester_kurs})
+
+
+def stop_abstand(alle, faktor):
+    """Abstand des Stops in Euro: faktor x ATR auf dem Stop-Chart."""
+    tf = STOP_CHART if STOP_CHART in alle else min(ZEITRAHMEN, key=ZEITRAHMEN.get)
+    return faktor * lernen.atr_reihe(alle[tf])[-1]
+
+
+def stop_pruefen(pos, zeitraum):
+    """Geht die Kerzen seit dem letzten Lauf der Reihe nach durch: Stop getroffen?
+    Wenn nicht, wird er nachgezogen. Gibt den Ausführungskurs zurück oder None.
+    Eine Kerze, die schon beim letzten Lauf lief, zählt nicht als Kurslücke."""
+    p = {"r": pos["richtung"][0], "stop": pos["stop"], "ext": pos["extrem"], "abst": pos["stop_abstand"]}
+    for x in zeitraum:
+        fill = lernen.stop_kurs(p, x, luecke=x["t"] >= pos["geprueft"])
+        if fill is not None:
+            return fill
+    pos["stop"], pos["extrem"] = p["stop"], p["ext"]
+    return None
+
+
+def stop_nachruesten(pos, k, abstand, preis):
+    """Für Positionen, die schon vor dem Stop-Loss offen waren: Stop ab dem besten
+    Kurs seit Einstieg setzen – aber nie so, dass er sofort auslöst."""
+    seit = int(datetime.fromisoformat(pos["seit"]).timestamp())
+    sek = ZEITRAHMEN[min(ZEITRAHMEN, key=ZEITRAHMEN.get)] * 60
+    verlauf = [x for x in k if x["t"] >= seit // sek * sek]
+    letzte = k[-1]
+    if pos["richtung"] == "LONG":
+        bester = max([pos["einstieg"]] + [x["h"] for x in verlauf])
+        if bester - abstand >= letzte["l"]:
+            bester = preis
+    else:
+        bester = min([pos["einstieg"]] + [x["l"] for x in verlauf])
+        if bester + abstand <= letzte["h"]:
+            bester = preis
+    setze_stop(pos, bester, abstand)
 
 
 def schliessen(c, preis):
@@ -240,11 +289,15 @@ def main():
 
     # 0. Selbst-Lernen (einmal am Tag): beste Einstellung an den letzten Tagen suchen
     lern = depot.setdefault("lernen", {})
-    aktiv = lern.get("aktiv") or {"schnell": EMA_SCHNELL, "langsam": EMA_LANGSAM, "einstieg": EINSTIEG_STIMMEN}
+    aktiv = dict(lern.get("aktiv") or {"schnell": EMA_SCHNELL, "langsam": EMA_LANGSAM, "einstieg": EINSTIEG_STIMMEN})
+    if STOP_LOSS:
+        aktiv["stop"] = aktiv.get("stop") or STOP_ATR
+    else:
+        aktiv["stop"] = None
+    cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
+           "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART}
     if LERNEN and ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
         try:
-            cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
-                   "restmarge": RESTMARGE, "short": SHORT_ERLAUBT}
             erg = lernen.lerne(kerzen, ZEITRAHMEN, aktiv, cfg)
             aktiv = erg["aktiv"]
             lern.update({"aktiv": aktiv, "zuletzt": zeit.isoformat(), "zuletzt_ts": ts,
@@ -253,12 +306,14 @@ def main():
                                                     "vorher": erg["vorher"], "bester": erg["bester"]})
             lern["historie"] = lern["historie"][-30:]
             text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(ZEITRAHMEN)} Charts"
+            if aktiv.get("stop"):
+                text += f", Stop {aktiv['stop']}x ATR"
             if erg["wechsel"]:
                 meldungen.append(f"🧠 Bot hat gelernt und wechselt auf: {text}")
             print("Gelernt:", "Wechsel" if erg["wechsel"] else "bleibt", text)
         except Exception as e:  # Lernen darf den Bot nie lahmlegen
             print("Lernen fehlgeschlagen:", e)
-    ema_s, ema_l, einstieg = aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"]
+    ema_s, ema_l, einstieg, stop_faktor = aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"], aktiv.get("stop")
 
     # 0b. Coin-Markt (einmal am Tag): passende Coins für die Liste in der App suchen
     if not TESTDATEN and ts - depot.get("markt", {}).get("ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
@@ -268,8 +323,6 @@ def main():
             if os.path.exists(kopie_datei):
                 with open(kopie_datei, encoding="utf-8") as f:
                     konsens = json.load(f).get("markt_konsens", {})
-            cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
-                   "restmarge": RESTMARGE, "short": SHORT_ERLAUBT}
             depot["markt"] = markt.scanne(aktiv, cfg, ZEITRAHMEN, COINS, hole_kerzen, konsens, zeit)
             print("Markt-Scan fertig, Empfehlung:", depot["markt"]["empfehlung"])
         except Exception as e:
@@ -290,15 +343,31 @@ def main():
         preis = preise[name]
         pos = c["pos"]
 
-        # 1. Haltekosten + Liquidations-Check seit dem letzten Lauf
+        abstand = stop_abstand(alle, stop_faktor) if stop_faktor else None
+
+        # 1. Haltekosten, Stop-Loss und Liquidation seit dem letzten Lauf
         if pos:
             stunden = max(0.0, (ts - pos["geprueft"]) / 3600)
             if pos["hebel"] > 1 or pos["richtung"] == "SHORT":
                 pos["marge"] -= pos["menge"] * pos["einstieg"] * HALTEKOSTEN_PRO_STUNDE * stunden
-            if pos["liq"]:
-                sek = ZEITRAHMEN[kurz] * 60
-                seit = pos["geprueft"] // sek * sek
-                zeitraum = [x for x in k if x["t"] >= seit]
+            sek = ZEITRAHMEN[kurz] * 60
+            zeitraum = [x for x in k if x["t"] >= pos["geprueft"] // sek * sek]
+            if pos.get("stop") is None and abstand:
+                stop_nachruesten(pos, k, abstand, preis)
+                meldungen.append(f"🛡️ {name} {pos['richtung']} hat jetzt einen Stop-Loss bei {euro(pos['stop'])}")
+            elif pos.get("stop") is not None:
+                fill = stop_pruefen(pos, zeitraum)
+                hinter_liq = fill is not None and pos["liq"] and (
+                    (pos["richtung"] == "LONG" and fill <= pos["liq"]) or (pos["richtung"] == "SHORT" and fill >= pos["liq"]))
+                if fill is not None and not hinter_liq:
+                    im_plus = fill > pos["einstieg"] if pos["richtung"] == "LONG" else fill < pos["einstieg"]
+                    art = "Trailing-Stop" if im_plus else "Stop-Loss"
+                    erloes, erg = schliessen(c, fill)
+                    trade(name, pos["richtung"].capitalize() + " " + art, fill, erloes, erg, pos["hebel"])
+                    meldungen.append(f"🛑 {name} {pos['richtung']} {art} bei {euro(fill)}: {'+' if erg >= 0 else ''}{euro(erg)}")
+                    c["stop_sperre"] = pos["richtung"]
+                    pos = None
+            if pos and pos["liq"]:
                 getroffen = (min(x["l"] for x in zeitraum) <= pos["liq"]) if pos["richtung"] == "LONG" \
                     else (max(x["h"] for x in zeitraum) >= pos["liq"])
                 if getroffen or pos["marge"] <= pos["einsatz"] * RESTMARGE:
@@ -325,6 +394,9 @@ def main():
             ziel = "SHORT"
         else:
             ziel = None
+        # Nach einem Stop: erst wieder in dieselbe Richtung, wenn das Signal einmal weg war
+        if c.get("stop_sperre") and ziel != c["stop_sperre"]:
+            c.pop("stop_sperre")
 
         # 3. Ausstieg, wenn die Mehrheit der Charts gegen die Position zeigt
         gegen = pos and ((pos["richtung"] == "LONG" and ab >= mehrheit) or
@@ -334,11 +406,12 @@ def main():
             trade(name, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
             meldungen.append(f"⚪ {name} {pos['richtung']} geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}")
             pos = None
-        if not pos and ziel and c["cash"] > 1:
-            einsatz = eroeffnen(c, ziel, preis, zeit)
+        if not pos and ziel and ziel != c.get("stop_sperre") and c["cash"] > 1:
+            einsatz = eroeffnen(c, ziel, preis, zeit, abstand)
             trade(name, ziel.capitalize() + " eröffnet", preis, einsatz)
             pfeil = "🟢" if ziel == "LONG" else "🔴"
-            meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} bei {euro(preis)}")
+            stop_text = f", Stop {euro(c['pos']['stop'])}" if c["pos"].get("stop") else ""
+            meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} bei {euro(preis)}{stop_text}")
 
         for alt in ("ema_schnell", "ema_langsam"):
             c.pop(alt, None)
@@ -354,7 +427,8 @@ def main():
     depot["trades"] = depot["trades"][-300:]
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
                   "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
-                  "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg})
+                  "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg,
+                  "stop_loss": STOP_LOSS, "stop_atr": stop_faktor})
 
     plus = wert - depot["start_kapital"]
     if meldungen:

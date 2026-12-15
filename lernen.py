@@ -10,12 +10,18 @@ der letzten Tage durch ("Backtest"):
 
 Nur wenn beides stimmt, wechselt der Bot. So passt er sich dem Markt an, ohne
 sich auf Zufälle aus der Vergangenheit einzuschießen.
+
+Der Backtest benutzt dieselben Stop-Loss-Regeln wie der echte Bot. Der Bot lernt
+also auch, wie weit weg sein Stop sein sollte (gemessen in ATR = typische
+Schwankung einer 1-Stunden-Kerze).
 """
 
 # Welche Einstellungen der Bot ausprobiert
 EMA_PAARE = [(9, 21), (12, 26), (20, 50), (30, 80)]   # (schneller, langsamer) Durchschnitt
 STIMMEN_OPTIONEN = [2, 3]                              # so viele Charts müssen einig sein
 MINDEST_VORSPRUNG = 0.005                              # in der Prüfphase mind. 0,5 % besser
+STOP_OPTIONEN = [1.5, 2.5, 4.0]                        # Stop-Abstand in ATR (eng, mittel, weit)
+ATR_KERZEN = 14                                        # ATR = Durchschnitt der letzten 14 Kerzen
 
 
 def ema_reihe(werte, n):
@@ -27,6 +33,40 @@ def ema_reihe(werte, n):
     return out
 
 
+def atr_reihe(kerzen, n=ATR_KERZEN):
+    """ATR (Average True Range) für jede abgeschlossene Kerze: wie weit der Kurs
+    pro Kerze typischerweise schwankt. Gleiche Reihenfolge wie trend_reihe."""
+    out, atr, vorher = [], None, None
+    for i, x in enumerate(kerzen[:-1]):
+        tr = x["h"] - x["l"] if vorher is None else max(x["h"] - x["l"], abs(x["h"] - vorher), abs(x["l"] - vorher))
+        if i < n:
+            atr = tr if atr is None else (atr * i + tr) / (i + 1)   # Anfang: einfacher Durchschnitt
+        else:
+            atr = (atr * (n - 1) + tr) / n                         # danach: gleitend (Wilder)
+        out.append(atr)
+        vorher = x["c"]
+    return out
+
+
+def stop_kurs(pos, kerze, luecke=True):
+    """Prüft eine Kerze gegen den Stop. Getroffen -> Ausführungskurs zurück.
+    Sonst wird der Stop nachgezogen, falls der Kurs in die richtige Richtung lief.
+    Erst prüfen, dann nachziehen: so wird nie ein Stop ausgelöst, den es zu dem
+    Zeitpunkt noch gar nicht gab. luecke=True: öffnet die Kerze schon hinter dem
+    Stop (Kurslücke), gibt es nur den Eröffnungskurs."""
+    if pos["r"] == "L":
+        if kerze["l"] <= pos["stop"]:
+            return min(pos["stop"], kerze.get("o", pos["stop"])) if luecke else pos["stop"]
+        pos["ext"] = max(pos["ext"], kerze["h"])
+        pos["stop"] = max(pos["stop"], pos["ext"] - pos["abst"])
+    else:
+        if kerze["h"] >= pos["stop"]:
+            return max(pos["stop"], kerze.get("o", pos["stop"])) if luecke else pos["stop"]
+        pos["ext"] = min(pos["ext"], kerze["l"])
+        pos["stop"] = min(pos["stop"], pos["ext"] + pos["abst"])
+    return None
+
+
 def trend_reihe(kerzen, minuten, schnell, langsam):
     """Für jede abgeschlossene Kerze: (Schlusszeit, Aufwärtstrend?)."""
     schluss = [x["c"] for x in kerzen[:-1]]
@@ -35,12 +75,16 @@ def trend_reihe(kerzen, minuten, schnell, langsam):
     return [(kerzen[i]["t"] + sek, a[i] > b[i]) for i in range(len(schluss))]
 
 
-def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg):
+def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=None):
     """Spielt die Regeln des Bots für einen Coin zwischen 'von' und 'bis' durch.
-    Startkapital 1.0 – zurück kommt das Endkapital (1.05 = +5 %)."""
+    Startkapital 1.0 – zurück kommt das Endkapital (1.05 = +5 %).
+    stop = Stop-Abstand in ATR (None = ohne Stop-Loss)."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek_kurz = zeitrahmen[kurz] * 60
     reihen = {tf: trend_reihe(alle[tf], m, schnell, langsam) for tf, m in zeitrahmen.items()}
+    stop_tf = cfg.get("stop_chart", "1h") if cfg.get("stop_chart", "1h") in zeitrahmen else kurz
+    atr = atr_reihe(alle[stop_tf]) if stop else None
+    sperre = None   # nach einem Stop: erst wieder rein, wenn das Signal einmal weg war
     zeiger = {tf: -1 for tf in zeitrahmen}
     anzahl = len(zeitrahmen)
     mehrheit = anzahl // 2 + 1
@@ -63,30 +107,43 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg):
         if pos:
             if hebel > 1 or pos["r"] == "S":
                 pos["marge"] -= pos["menge"] * pos["ein"] * halte
-            getroffen = pos["liq"] and ((pos["r"] == "L" and k["l"] <= pos["liq"]) or
-                                        (pos["r"] == "S" and k["h"] >= pos["liq"]))
-            if getroffen or pos["marge"] <= pos["einsatz"] * cfg["restmarge"]:
-                cash, pos = 0.0, None
-                continue
+            if pos.get("stop") is not None:
+                fill = stop_kurs(pos, k)
+                hinter_liq = fill is not None and pos["liq"] and (
+                    (pos["r"] == "L" and fill <= pos["liq"]) or (pos["r"] == "S" and fill >= pos["liq"]))
+                if fill is not None and not hinter_liq:
+                    diff = fill - pos["ein"] if pos["r"] == "L" else pos["ein"] - fill
+                    cash = max(0.0, pos["marge"] + pos["menge"] * diff - pos["menge"] * fill * gebuehr)
+                    sperre, pos = pos["r"], None
+            if pos:
+                getroffen = pos["liq"] and ((pos["r"] == "L" and k["l"] <= pos["liq"]) or
+                                            (pos["r"] == "S" and k["h"] >= pos["liq"]))
+                if getroffen or pos["marge"] <= pos["einsatz"] * cfg["restmarge"]:
+                    cash, pos = 0.0, None
+                    continue
 
         auf = sum(reihen[tf][zeiger[tf]][1] for tf in reihen)
         ab = anzahl - auf
+        ziel = "L" if auf >= einstieg else ("S" if ab >= einstieg and cfg["short"] else None)
+        if sperre and ziel != sperre:
+            sperre = None
         if pos and ((pos["r"] == "L" and ab >= mehrheit) or (pos["r"] == "S" and auf >= mehrheit)):
             diff = preis - pos["ein"] if pos["r"] == "L" else pos["ein"] - preis
             cash = max(0.0, pos["marge"] + pos["menge"] * diff - pos["menge"] * preis * gebuehr)
             pos = None
-        if not pos and cash > 1e-6:
-            ziel = "L" if auf >= einstieg else ("S" if ab >= einstieg and cfg["short"] else None)
-            if ziel:
-                groesse = cash * hebel
-                marge = cash - groesse * gebuehr
-                menge = groesse / preis
-                liq = None
-                if hebel > 1 or ziel == "S":
-                    abstand = (1 - cfg["restmarge"]) * marge / menge
-                    liq = preis - abstand if ziel == "L" else preis + abstand
-                pos = {"r": ziel, "ein": preis, "menge": menge, "marge": marge, "einsatz": cash, "liq": liq}
-                cash = 0.0
+        if not pos and cash > 1e-6 and ziel and ziel != sperre:
+            groesse = cash * hebel
+            marge = cash - groesse * gebuehr
+            menge = groesse / preis
+            liq = None
+            if hebel > 1 or ziel == "S":
+                abstand = (1 - cfg["restmarge"]) * marge / menge
+                liq = preis - abstand if ziel == "L" else preis + abstand
+            pos = {"r": ziel, "ein": preis, "menge": menge, "marge": marge, "einsatz": cash, "liq": liq}
+            if stop:
+                abst = stop * atr[zeiger[stop_tf]]
+                pos.update({"abst": abst, "ext": preis, "stop": preis - abst if ziel == "L" else preis + abst})
+            cash = 0.0
 
     if pos and letzter:
         diff = letzter - pos["ein"] if pos["r"] == "L" else pos["ein"] - letzter
@@ -103,19 +160,22 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg):
     start, ende = zeiten[min(aufwaermen, len(zeiten) // 2)], zeiten[-1]
     mitte = start + (ende - start) // 2
 
-    def teste(s, l, e):
-        lern = sum(backtest(k, zeitrahmen, s, l, e, start, mitte, cfg) for k in kerzen.values()) / len(kerzen)
-        pruef = sum(backtest(k, zeitrahmen, s, l, e, mitte, ende, cfg) for k in kerzen.values()) / len(kerzen)
-        return {"schnell": s, "langsam": l, "einstieg": e, "lern": round(lern, 5), "pruef": round(pruef, 5)}
+    def teste(s, l, e, st):
+        lern = sum(backtest(k, zeitrahmen, s, l, e, start, mitte, cfg, st) for k in kerzen.values()) / len(kerzen)
+        pruef = sum(backtest(k, zeitrahmen, s, l, e, mitte, ende, cfg, st) for k in kerzen.values()) / len(kerzen)
+        return {"schnell": s, "langsam": l, "einstieg": e, "stop": st, "lern": round(lern, 5), "pruef": round(pruef, 5)}
 
-    tabelle = [teste(s, l, e) for s, l in EMA_PAARE for e in STIMMEN_OPTIONEN]
-    gleich = lambda a, b: (a["schnell"], a["langsam"], a["einstieg"]) == (b["schnell"], b["langsam"], b["einstieg"])
-    aktuell = next((t for t in tabelle if gleich(t, aktiv)), None) or teste(aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"])
+    stops = STOP_OPTIONEN if cfg.get("stop_loss") else [None]
+    tabelle = [teste(s, l, e, st) for s, l in EMA_PAARE for e in STIMMEN_OPTIONEN for st in stops]
+    schluessel = lambda t: (t["schnell"], t["langsam"], t["einstieg"], t.get("stop"))
+    gleich = lambda a, b: schluessel(a) == schluessel(b)
+    aktuell = next((t for t in tabelle if gleich(t, aktiv)), None) or \
+        teste(aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"], aktiv.get("stop"))
     bester = max(tabelle, key=lambda t: t["lern"])
     wechsel = not gleich(bester, aktuell) and bester["pruef"] > aktuell["pruef"] + MINDEST_VORSPRUNG
     neu = bester if wechsel else aktuell
     return {
-        "aktiv": {"schnell": neu["schnell"], "langsam": neu["langsam"], "einstieg": neu["einstieg"]},
+        "aktiv": {"schnell": neu["schnell"], "langsam": neu["langsam"], "einstieg": neu["einstieg"], "stop": neu["stop"]},
         "wechsel": wechsel, "bester": bester, "vorher": aktuell,
         "tabelle": sorted(tabelle, key=lambda t: -t["lern"]),
         "lern_tage": round((mitte - start) / 86400, 1), "pruef_tage": round((ende - mitte) / 86400, 1),

@@ -83,7 +83,7 @@ def scanne(aktiv, cfg, zeitrahmen, portfolio, hole_kerzen, konsens, zeit):
         zeiten = [x["t"] + sek for x in kk[kurz][:-1]]
         start, ende = zeiten[min(240, len(zeiten) // 2)], zeiten[-1]
         z["test"] = round(lernen.backtest(kk, zeitrahmen, aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"],
-                                          start, ende, cfg), 4)
+                                          start, ende, cfg, aktiv.get("stop")), 4)
         z["tage"] = round((ende - start) / 86400, 1)
         z["trends"] = {tf: lernen.trend_reihe(k, zeitrahmen[tf], aktiv["schnell"], aktiv["langsam"])[-1][1]
                        for tf, k in kk.items()}

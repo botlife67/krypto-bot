@@ -166,6 +166,8 @@
   function text(t) {
     var a = t.art, h = (t.hebel || 1) + "x";
     if (a === "Liquidation") return "💥 " + t.coin + " liquidiert – Einsatz weg";
+    if (a === "Investiert") return "📈 " + t.coin + " investiert (ohne Hebel) bei " + kurs(t.preis);
+    if (a === "Investment verkauft") return "📈 " + t.coin + " Investment verkauft" + (t.ergebnis !== undefined ? ": " + vz(t.ergebnis) + eur(t.ergebnis) : "");
     if (a.indexOf(" Stop-Loss") > 0 || a.indexOf(" Trailing-Stop") > 0) return "🛑 " + t.coin + " " + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + (a.indexOf("Trailing") > 0 ? " Trailing-Stop" : " Stop-Loss") + (t.ergebnis !== undefined ? ": " + vz(t.ergebnis) + eur(t.ergebnis) : "");
     if (a.indexOf("eröffnet") > 0) return (a.indexOf("Long") === 0 ? "🟢 " + t.coin + " LONG " : "🔴 " + t.coin + " SHORT ") + h + " bei " + kurs(t.preis);
     return "⚪ " + t.coin + " " + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + " geschlossen" + (t.ergebnis !== undefined ? ": " + vz(t.ergebnis) + eur(t.ergebnis) : "");

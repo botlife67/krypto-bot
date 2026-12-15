@@ -487,7 +487,7 @@ function zeigeCoins() {
 
 function gewinn(pos, p) { return pos.menge * (pos.richtung === "LONG" ? p - pos.einstieg : pos.einstieg - p); }
 function coinWert(c, p) {
-  var w = c.cash + (c.invest ? c.invest.menge * p : 0);
+  var w = c.cash + (c.gespart || 0) + (c.invest ? c.invest.menge * p : 0);
   if (c.pos) w += Math.max(0, c.pos.marge + gewinn(c.pos, p));
   return w;
 }
@@ -498,7 +498,7 @@ function zeigeSignal() {
   var c = d.coins[S.coin]; if (!c) return;
   var anz = (d.zeitrahmen || []).length || 1, noetig = d.einstieg_stimmen || anz;
   $("sigcoin").textContent = S.coin;
-  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.stop_loss ? " · STOP-LOSS" : "") + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
+  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.stop_loss ? " · STOP-LOSS" : "") + (d.sparquote ? " · SPARMODUS" : "") + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
   var b = badge(c), be = $("badge"); be.className = "posbadge " + b.k; be.textContent = b.t;
   $("tfs").innerHTML = tfHtml(c);
   var auf = c.stimmen === undefined ? (c.signal === "KAUFEN" ? anz : 0) : c.stimmen, ab = anz - auf, s = $("sig");
@@ -507,7 +507,8 @@ function zeigeSignal() {
   if (c.pleite) txt = "Diese Position wurde liquidiert – der Einsatz ist komplett weg. Genau das ist das Risiko beim Hebel.";
   else if (c.pos) txt = "Der Bot bleibt " + c.pos.richtung + ", bis die Mehrheit der Charts dagegen zeigt" + (c.pos.stop ? " oder der Stop-Loss greift. Läuft der Kurs in die richtige Richtung, zieht der Bot den Stop automatisch nach." : ".");
   else if (c.stop_sperre) txt = "Der Stop-Loss hat ausgelöst. Der Bot geht erst wieder " + c.stop_sperre + ", wenn das Signal einmal weg war und neu entsteht.";
-  else txt = "Der Bot steigt erst ein, wenn " + (noetig === anz ? "alle " + anz : noetig + " von " + anz) + " Charts in dieselbe Richtung zeigen.";
+  else txt = "Der Bot steigt erst ein, wenn " + (noetig === anz ? "alle " + anz : noetig + " von " + anz) + " Charts in dieselbe Richtung zeigen." +
+    (d.risiko ? " Er setzt dann nur so viel ein, dass ein Stop-Loss höchstens " + Math.round(d.risiko * 100) + " % vom Guthaben kostet." : "");
   var stil = d.stil_lernen ? (c.stil || "traden") : null;
   if (stil === "investieren" && !c.pleite) txt = "Der Bot hält " + S.coin + " als Investment ohne Hebel, weil Kaufen und Halten zuletzt am besten abgeschnitten hat. Er prüft jeden Tag neu, ob Traden besser wäre.";
   else if (stil === "beides" && !c.pleite) txt = "Hälfte investiert (ohne Hebel), Hälfte tradet. " + txt;
@@ -538,7 +539,10 @@ function zeigeSignal() {
   if (!pos) {
     zeilen += '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
     if (c.invest) zeilen += '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">-</b></div>';
+  } else if (d.sparquote) {
+    zeilen += '<div class="row"><span class="muted">Nicht eingesetzt</span><span class="num">' + eur(c.cash) + '</span></div>';
   }
+  if (d.sparquote) zeilen += '<div class="row"><span class="muted">💰 Spartopf</span><b class="num" style="color:#f7c948">' + eur(c.gespart || 0) + '</b></div>';
   $("pos").innerHTML = zeilen;
   livePosition();
 }
@@ -674,7 +678,7 @@ function sekunde() {
   var diff = w.wert - w.halten;
   setzeKpi("k_diff", vz(diff) + eur(diff), diff, diff);
   $("k_halten").textContent = "Nur halten: " + eur(w.halten);
-  $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start);
+  $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start) + (d.sparquote ? " · 💰 Spartopf " + eur(d.gespart || 0) : "");
   var vor = Math.floor((Date.now() - Date.parse(d.letzter_lauf)) / 6e4), kc = $("k_count");
   kc.textContent = vor < 1 ? "gerade eben" : (vor < 120 ? "vor " + vor + " Min." : "vor " + Math.floor(vor / 60) + " Std.");
   kc.style.color = vor <= 30 ? "var(--up)" : (vor <= 150 ? "var(--orange)" : "var(--down)");

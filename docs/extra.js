@@ -166,6 +166,7 @@
   function text(t) {
     var a = t.art, h = (t.hebel || 1) + "x";
     if (a === "Liquidation") return "💥 " + t.coin + " liquidiert – Einsatz weg";
+    if (a.indexOf(" Stop-Loss") > 0 || a.indexOf(" Trailing-Stop") > 0) return "🛑 " + t.coin + " " + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + (a.indexOf("Trailing") > 0 ? " Trailing-Stop" : " Stop-Loss") + (t.ergebnis !== undefined ? ": " + vz(t.ergebnis) + eur(t.ergebnis) : "");
     if (a.indexOf("eröffnet") > 0) return (a.indexOf("Long") === 0 ? "🟢 " + t.coin + " LONG " : "🔴 " + t.coin + " SHORT ") + h + " bei " + kurs(t.preis);
     return "⚪ " + t.coin + " " + (a.indexOf("Short") === 0 ? "SHORT" : "LONG") + " geschlossen" + (t.ergebnis !== undefined ? ": " + vz(t.ergebnis) + eur(t.ergebnis) : "");
   }
@@ -175,7 +176,7 @@
       var d = S.daten[q[0]]; if (!d) return;
       (d.trades || []).forEach(function (t) { out.push({id: q[0] + t.zeit + t.coin + t.art, zeit: Date.parse(t.zeit), quelle: q[1], text: text(t)}); });
       ((d.lernen && d.lernen.historie) || []).forEach(function (h) {
-        if (h.wechsel) out.push({id: "lern" + h.zeit, zeit: Date.parse(h.zeit), quelle: q[1], text: "🧠 Hat gelernt: jetzt EMA " + h.aktiv.schnell + "/" + h.aktiv.langsam + ", " + h.aktiv.einstieg + " von 3 Charts"});
+        if (h.wechsel) out.push({id: "lern" + h.zeit, zeit: Date.parse(h.zeit), quelle: q[1], text: "🧠 Hat gelernt: jetzt EMA " + h.aktiv.schnell + "/" + h.aktiv.langsam + ", " + h.aktiv.einstieg + " von 3 Charts" + (h.aktiv.stop ? ", Stop " + h.aktiv.stop.toLocaleString("de-DE") + "× ATR" : "")});
       });
     });
     return out.sort(function (a, b) { return b.zeit - a.zeit; }).slice(0, 50);

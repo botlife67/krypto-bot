@@ -7,6 +7,7 @@ Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn alle 15 Minuten):
   1. Kerzen von Kraken holen, für 3 Charts: 15 Min, 1 Std, 4 Std
   2. Stop-Loss prüfen und nachziehen (Trailing-Stop), Liquidation prüfen
   3. Trend in jedem Chart: schneller Durchschnitt (EMA 20) über/unter langsamem (EMA 50)
+  3b. Stil pro Coin (lernt der Bot täglich): traden, investieren oder beides
   4. Einstieg nur, wenn genug Charts dasselbe sagen (Standard: alle 3)
        - alle aufwärts -> LONG  (wettet auf steigende Kurse)
        - alle abwärts  -> SHORT (wettet auf fallende Kurse)
@@ -50,6 +51,8 @@ KAPITAL_PRO_COIN = 1000.0 / 3    # so viel Spielgeld bekommt ein neu hinzugefüg
 STOP_LOSS = True                 # jede Position bekommt einen Stop-Loss, der mitwandert (Trailing-Stop)
 STOP_ATR = 2.5                   # Startwert: Abstand = 2,5 x ATR (typische Schwankung einer Kerze), lernt der Bot selbst
 STOP_CHART = "1h"                # auf diesem Chart wird die ATR gemessen
+STIL_LERNEN = True               # Bot wählt pro Coin: traden, investieren (kaufen + halten) oder beides
+STIL_NAMEN = {"traden": "Traden", "investieren": "Investieren", "beides": "Beides"}
 # ---------------------------------------------------------------------------
 
 # Die Coins kommen aus portfolio.json (wird über die App geändert)
@@ -132,6 +135,8 @@ def lade_depot(preise, datei=None):
     anzahl = max(1, len(d["coins"]))
     for c in d["coins"].values():
         c.setdefault("pos", None)
+        c.setdefault("invest", None)
+        c.setdefault("stil", "traden")
         c.setdefault("startkapital", d["start_kapital"] / anzahl)
     for n, paar in COINS.items():          # neue Coins aus dem Portfolio bekommen frisches Spielgeld
         c = d["coins"].get(n)
@@ -162,6 +167,9 @@ def raeume_auf(depot, trade, meldungen):
             erloes, erg = schliessen(c, preis)
             trade(n, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
             meldungen.append(f"⚪ {n} aus dem Portfolio entfernt, Position geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}")
+        if c.get("invest"):
+            erloes, erg = verkaufe_invest(c, preis)
+            trade(n, "Investment verkauft", preis, erloes, erg, 1)
         c["preis"] = preis
         c["halten_fix"] = c["startkapital"] * preis / c["startpreis"]
 
@@ -183,9 +191,31 @@ def gewinn(pos, preis):
 
 
 def wert_coin(c, preis):
-    if not c["pos"]:
-        return c["cash"]
-    return c["cash"] + max(0.0, c["pos"]["marge"] + gewinn(c["pos"], preis))
+    wert = c["cash"]
+    if c.get("invest"):
+        wert += c["invest"]["menge"] * preis
+    if c["pos"]:
+        wert += max(0.0, c["pos"]["marge"] + gewinn(c["pos"], preis))
+    return wert
+
+
+def kaufe_invest(c, betrag, preis, zeit):
+    """Investieren: Coin ohne Hebel kaufen und halten."""
+    betrag = min(betrag, c["cash"])
+    menge = betrag * (1 - GEBUEHR) / preis
+    c["cash"] -= betrag
+    c["invest"] = {"menge": menge, "einstieg": preis, "einsatz": betrag, "seit": zeit.isoformat()}
+    return betrag
+
+
+def verkaufe_invest(c, preis):
+    inv = c.pop("invest", None) or {}
+    c["invest"] = None
+    if not inv:
+        return 0.0, 0.0
+    erloes = inv["menge"] * preis * (1 - GEBUEHR)
+    c["cash"] += erloes
+    return erloes, erloes - inv["einsatz"]
 
 
 def eroeffnen(c, richtung, preis, zeit, stop_abstand=None):
@@ -296,15 +326,22 @@ def main():
         aktiv["stop"] = None
     cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
            "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART}
-    if LERNEN and ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
+    stile_neu = STIL_LERNEN and "stile" not in lern     # neue Funktion: gleich beim ersten Lauf lernen
+    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu):
         try:
-            erg = lernen.lerne(kerzen, ZEITRAHMEN, aktiv, cfg)
+            erg = lernen.lerne(kerzen, ZEITRAHMEN, aktiv, cfg,
+                               {n: c.get("stil", "traden") for n, c in depot["coins"].items()})
             aktiv = erg["aktiv"]
             lern.update({"aktiv": aktiv, "zuletzt": zeit.isoformat(), "zuletzt_ts": ts,
                          "tabelle": erg["tabelle"], "lern_tage": erg["lern_tage"], "pruef_tage": erg["pruef_tage"]})
             lern.setdefault("historie", []).append({"zeit": zeit.isoformat(), "wechsel": erg["wechsel"], "aktiv": aktiv,
                                                     "vorher": erg["vorher"], "bester": erg["bester"]})
             lern["historie"] = lern["historie"][-30:]
+            if STIL_LERNEN:
+                lern["stile"] = erg["stile"]
+                for n, st in erg["stile"].items():
+                    if n in depot["coins"]:
+                        depot["coins"][n]["stil_soll"] = st["stil"]
             text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(ZEITRAHMEN)} Charts"
             if aktiv.get("stop"):
                 text += f", Stop {aktiv['stop']}x ATR"
@@ -351,7 +388,7 @@ def main():
             if pos["hebel"] > 1 or pos["richtung"] == "SHORT":
                 pos["marge"] -= pos["menge"] * pos["einstieg"] * HALTEKOSTEN_PRO_STUNDE * stunden
             sek = ZEITRAHMEN[kurz] * 60
-            zeitraum = [x for x in k if x["t"] >= pos["geprueft"] // sek * sek]
+            zeitraum = [x for x in k if x["t"] >= pos["geprueft"] // sek * sek] or k[-1:]
             if pos.get("stop") is None and abstand:
                 stop_nachruesten(pos, k, abstand, preis)
                 meldungen.append(f"🛡️ {name} {pos['richtung']} hat jetzt einen Stop-Loss bei {euro(pos['stop'])}")
@@ -380,6 +417,27 @@ def main():
             if pos:
                 pos["geprueft"] = ts
 
+        # 1b. Stil wechseln, wenn das Lernen einen besseren gefunden hat: alles neu aufteilen
+        soll = c.pop("stil_soll", None) if STIL_LERNEN else "traden"
+        if soll and soll != c.get("stil", "traden"):
+            alt_stil = c.get("stil", "traden")
+            if pos:
+                erloes, erg = schliessen(c, preis)
+                trade(name, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
+                pos = None
+            if c.get("invest"):
+                erloes, erg = verkaufe_invest(c, preis)
+                trade(name, "Investment verkauft", preis, erloes, erg, 1)
+            c["stil"] = soll
+            c.pop("stop_sperre", None)
+            meldungen.append(f"🔄 {name}: Stil {STIL_NAMEN[alt_stil]} → {STIL_NAMEN[soll]}")
+            if soll in ("investieren", "beides") and c["cash"] > 1:
+                anteil = c["cash"] if soll == "investieren" else c["cash"] / 2
+                betrag = kaufe_invest(c, anteil, preis, zeit)
+                trade(name, "Investiert", preis, betrag, None, 1)
+                meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel)")
+        stil = c.get("stil", "traden") if STIL_LERNEN else "traden"
+
         # 2. Trend in jedem Chart
         trends = {}
         for tf, kk in alle.items():
@@ -406,6 +464,8 @@ def main():
             trade(name, pos["richtung"].capitalize() + " geschlossen", preis, erloes, erg, pos["hebel"])
             meldungen.append(f"⚪ {name} {pos['richtung']} geschlossen: {'+' if erg >= 0 else ''}{euro(erg)}")
             pos = None
+        if stil == "investieren":
+            ziel = None                      # reiner Investor: kein Traden
         if not pos and ziel and ziel != c.get("stop_sperre") and c["cash"] > 1:
             einsatz = eroeffnen(c, ziel, preis, zeit, abstand)
             trade(name, ziel.capitalize() + " eröffnet", preis, einsatz)
@@ -417,7 +477,7 @@ def main():
             c.pop(alt, None)
         c.update({"preis": preis, "trends": trends, "stimmen": auf,
                   "signal": "KAUFEN" if auf > ab else "VERKAUFEN",
-                  "pleite": c["cash"] <= 1 and not c["pos"]})
+                  "pleite": c["cash"] <= 1 and not c["pos"] and not c.get("invest")})
 
     # Gesamtwert und Vergleich "einfach nur halten"
     wert, halten = depot_werte(depot, preise)
@@ -428,7 +488,7 @@ def main():
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
                   "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
                   "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg,
-                  "stop_loss": STOP_LOSS, "stop_atr": stop_faktor})
+                  "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN})
 
     plus = wert - depot["start_kapital"]
     if meldungen:

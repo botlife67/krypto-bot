@@ -2,7 +2,15 @@
 (function () {
   var MAX = 8;
   var auswahl = null;      // Coins, die du ausgewählt hast (noch nicht gespeichert)
-  var gesendet = null;     // zuletzt gespeicherte Auswahl, bis der Bot sie übernommen hat
+  var gesendet = null;     // Auftrag an GitHub: {coins, titel, zeit, status, issue, text}
+  var basisKey = null;     // aktuelles Portfolio des Bots (sortiert), um Änderungen zu erkennen
+  var fertigText = "";     // kurze Erfolgsmeldung nach dem Übernehmen
+  var letztePruefung = 0;
+  var LS_A = "kb_auswahl", LS_G = "kb_gesendet";
+  function lies(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
+  function schreib(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+  gesendet = lies(LS_G);
+  if (gesendet && (!gesendet.coins || Date.now() - gesendet.zeit > 6 * 3600e3)) { gesendet = null; schreib(LS_G, null); }
   var livePreise = {};
 
   var css = document.createElement("style");
@@ -13,7 +21,8 @@
     ".plus{background:rgba(0,227,150,.12);border:1px solid rgba(0,227,150,.45);color:var(--up);border-radius:10px;padding:7px 12px;font-weight:800;font-size:13px;font-family:inherit;cursor:pointer;white-space:nowrap}" +
     ".plus.drin{background:rgba(59,130,246,.14);border-color:var(--blue);color:#9cc1ff}" +
     ".mkbar{display:none;position:sticky;bottom:calc(env(safe-area-inset-bottom) + 8px);margin-top:10px;background:var(--card2);border:1px solid var(--blue);border-radius:14px;padding:10px 12px;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 10px 30px rgba(0,0,0,.5);z-index:5}" +
-    ".mkbar.an{display:flex}.mkbar .plus{background:var(--blue);border-color:var(--blue);color:#fff}";
+    ".mkbar.an{display:flex}.mkbar .plus{background:var(--blue);border-color:var(--blue);color:#fff}" +
+    ".mkbar .plus.grau{background:transparent;border-color:var(--line);color:var(--muted)}.mkbar{flex-wrap:wrap}";
   document.head.appendChild(css);
 
   $("multi").insertAdjacentHTML("afterend",
@@ -21,7 +30,8 @@
     '<div id="mk_empf"></div>' +
     '<div class="ks" style="margin-bottom:8px">Die meistgehandelten Coins bei Kraken. <b>Bot-Test</b> = was deine aktuellen Bot-Regeln in den letzten Tagen mit dem Coin gemacht h&auml;tten. Eine Auswertung f&uuml;r dein Spielgeld &ndash; keine Anlageberatung.</div>' +
     '<div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>Kurs</th><th>Heute</th><th>Umsatz 24h</th><th>Bot-Test</th><th>Trend</th><th>Top-Trader</th><th></th></tr></thead><tbody id="mk_tab"><tr><td colspan="8" class="muted">Die Liste wird beim n&auml;chsten Bot-Lauf erstellt.</td></tr></tbody></table></div>' +
-    '<div class="mkbar" id="mk_bar"><span id="mk_txt"></span><button class="plus" id="mk_save">Speichern</button></div></div>');
+    '<div class="mkbar" id="mk_bar"><span id="mk_txt" style="flex:1 1 220px;font-size:14px;line-height:1.4"></span><span style="display:flex;gap:6px;flex-wrap:wrap">' +
+    '<button class="plus grau" id="mk_ab">Abbrechen</button><button class="plus" id="mk_neu">GitHub öffnen</button><button class="plus" id="mk_save">Speichern</button></span></div></div>');
 
   /* ---------- neue / entfernte Coins in der App übernehmen ---------- */
   function coinHtml(n) {
@@ -72,8 +82,18 @@
       if (S.ws) try { S.ws.close(); } catch (e) {}   // neu verbinden mit allen Coins
       zeigeCoins();
     }
-    if (gesendet && gesendet.slice().sort().join() === aktiv.slice().sort().join()) gesendet = null;
-    if (!auswahl || !gesendet) auswahl = aktiv.slice();
+    var key = aktiv.slice().sort().join();
+    if (gesendet && gesendet.coins.slice().sort().join() === key) {          // Bot hat das neue Portfolio übernommen
+      fertigText = "✅ Übernommen! Dein Bot handelt jetzt: " + aktiv.join(", ");
+      gesendet = null; schreib(LS_G, null); auswahl = aktiv.slice(); schreib(LS_A, null);
+    }
+    if (!auswahl) {                                                            // gemerkte Auswahl nach Neuladen
+      var g = lies(LS_A);
+      auswahl = g && g.basis === key && g.coins ? g.coins : aktiv.slice();
+    } else if (basisKey !== null && basisKey !== key && !gesendet) {
+      auswahl = aktiv.slice(); schreib(LS_A, null);                            // Portfolio wurde anders geändert
+    }
+    basisKey = key;
   }
 
   /* Gesamtwert mit unterschiedlichem Startkapital pro Coin */
@@ -138,29 +158,88 @@
     var d = S.daten && S.daten.eigen; if (!d || !auswahl) return;
     var jetzt = Object.keys(d.coins).filter(function (n) { return d.coins[n].aktiv !== false; });
     var neu = auswahl.filter(function (s) { return jetzt.indexOf(s) < 0; }), weg = jetzt.filter(function (s) { return auswahl.indexOf(s) < 0; });
-    var bar = $("mk_bar");
-    if (gesendet) { bar.classList.add("an"); $("mk_txt").textContent = "⏳ Wird übernommen, sobald der Bot läuft (1–2 Minuten) …"; $("mk_save").style.display = "none"; return; }
-    $("mk_save").style.display = "";
-    bar.classList.toggle("an", neu.length + weg.length > 0);
-    $("mk_txt").textContent = (neu.length ? "+ " + neu.join(", ") : "") + (neu.length && weg.length ? " · " : "") + (weg.length ? "− " + weg.join(", ") : "");
+    var bar = $("mk_bar"), txt = $("mk_txt"), save = $("mk_save"), auf = $("mk_neu"), ab = $("mk_ab");
+    if (gesendet) {
+      bar.classList.add("an"); save.style.display = "none"; ab.style.display = ""; ab.textContent = "Abbrechen";
+      auf.style.display = gesendet.status === "offen" ? "" : "none"; auf.textContent = "GitHub nochmal öffnen";
+      var minuten = Math.floor((Date.now() - gesendet.zeit) / 6e4);
+      if (gesendet.status === "geschlossen") {
+        txt.textContent = (gesendet.text || "GitHub hat den Auftrag bearbeitet.") + " – Die App zeigt die neuen Coins, sobald der Bot gelaufen ist.";
+        ab.textContent = "OK";
+      } else if (gesendet.status === "erstellt") {
+        txt.textContent = "✓ Auftrag ist bei GitHub angekommen. Der Bot übernimmt " + gesendet.coins.join(", ") + " in ein paar Minuten …";
+      } else if (minuten >= 10) {
+        txt.textContent = "Bei GitHub ist noch kein Auftrag angekommen. Hast du dort auf „Create“ getippt? Sonst öffne GitHub nochmal.";
+      } else {
+        txt.textContent = "Fast fertig: Auf GitHub (neuer Tab) unten auf „Create“ tippen. Danach übernimmt der Bot " + gesendet.coins.join(", ") + " automatisch.";
+      }
+      return;
+    }
+    auf.style.display = "none"; save.style.display = ""; ab.textContent = "Abbrechen";
+    if (neu.length + weg.length > 0) {
+      bar.classList.add("an"); ab.style.display = "";
+      txt.textContent = (neu.length ? "+ " + neu.join(", ") : "") + (neu.length && weg.length ? " · " : "") + (weg.length ? "− " + weg.join(", ") : "") +
+        "  –  „Speichern“ öffnet GitHub, dort auf „Create“ tippen.";
+    } else if (fertigText) {
+      bar.classList.add("an"); ab.style.display = ""; ab.textContent = "OK"; save.style.display = "none"; txt.textContent = fertigText;
+    } else bar.classList.remove("an");
   }
   function umschalten(sym) {
     if (gesendet) return;
+    fertigText = "";
     var i = auswahl.indexOf(sym);
     if (i >= 0) { if (auswahl.length > 1) auswahl.splice(i, 1); }
     else if (auswahl.length >= MAX) { $("mk_bar").classList.add("an"); $("mk_txt").textContent = "Höchstens " + MAX + " Coins – nimm zuerst einen anderen raus."; return; }
     else auswahl.push(sym);
+    schreib(LS_A, {basis: basisKey, coins: auswahl});
     zeigeMarkt();
   }
-  $("mk_save").onclick = function () {
-    var teile = location.hostname.slice(-10) === ".github.io"
+  function repo() {
+    return location.hostname.slice(-10) === ".github.io"
       ? [location.hostname.split(".")[0], location.pathname.split("/")[1] || "krypto-bot"] : ["botlife67", "krypto-bot"];
-    var titel = "Portfolio: " + auswahl.join(", ");
-    var text = "Dieses Issue wurde von deiner Krypto-Bot-App erstellt. Tippe unten auf „Submit new issue“ bzw. „Create“ – der Bot übernimmt die Coins dann automatisch und schließt das Issue wieder.";
-    window.open("https://github.com/" + teile[0] + "/" + teile[1] + "/issues/new?title=" + encodeURIComponent(titel) + "&body=" + encodeURIComponent(text), "_blank");
-    gesendet = auswahl.slice();
+  }
+  function oeffneGithub() {
+    var t = repo(), text = "Dieses Issue wurde von deiner Krypto-Bot-App erstellt. Tippe unten auf „Create“ – der Bot übernimmt die Coins dann automatisch und schließt das Issue wieder.";
+    window.open("https://github.com/" + t[0] + "/" + t[1] + "/issues/new?title=" + encodeURIComponent(gesendet.titel) + "&body=" + encodeURIComponent(text), "_blank");
+  }
+  /* Schaut bei GitHub nach, ob der Auftrag angekommen ist (öffentliche Schnittstelle, ohne Passwort) */
+  function pruefeIssue(sofort) {
+    if (!gesendet || gesendet.status === "geschlossen") return;
+    if (!sofort && Date.now() - letztePruefung < 45000) return;
+    letztePruefung = Date.now();
+    var t = repo(), api = "https://api.github.com/repos/" + t[0] + "/" + t[1];
+    fetch(api + "/issues?state=all&sort=created&direction=desc&per_page=10", {cache: "no-store"})
+      .then(function (r) { return r.ok ? r.json() : []; })
+      .then(function (liste) {
+        if (!gesendet) return;
+        var is = (liste || []).filter(function (i) { return i.title === gesendet.titel && Date.parse(i.created_at) >= gesendet.zeit - 120000; })[0];
+        if (!is) return;
+        gesendet.issue = is.number;
+        if (is.state !== "closed") { gesendet.status = "erstellt"; schreib(LS_G, gesendet); zeigeLeiste(); return; }
+        return fetch(is.comments_url, {cache: "no-store"}).then(function (r) { return r.ok ? r.json() : []; }).then(function (k) {
+          if (!gesendet) return;
+          gesendet.status = "geschlossen";
+          gesendet.text = k && k.length ? k[k.length - 1].body : "";
+          schreib(LS_G, gesendet); zeigeLeiste();
+        });
+      }).catch(function () {});
+  }
+  $("mk_save").onclick = function () {
+    fertigText = "";
+    gesendet = {coins: auswahl.slice(), titel: "Portfolio: " + auswahl.join(", "), zeit: Date.now(), status: "offen"};
+    schreib(LS_G, gesendet);
+    oeffneGithub();
     zeigeLeiste();
   };
+  $("mk_neu").onclick = function () { if (gesendet) { gesendet.zeit = Date.now(); schreib(LS_G, gesendet); oeffneGithub(); zeigeLeiste(); } };
+  $("mk_ab").onclick = function () {
+    var war = gesendet;
+    gesendet = null; schreib(LS_G, null); fertigText = "";
+    var d = S.daten && S.daten.eigen;
+    if (!war && d) { auswahl = Object.keys(d.coins).filter(function (n) { return d.coins[n].aktiv !== false && d.coins[n].paar; }); schreib(LS_A, null); }
+    zeigeMarkt(); zeigeLeiste();
+  };
+  setInterval(function () { if (gesendet) { pruefeIssue(); zeigeLeiste(); } }, 15000);
 
   /* Live-Kurse für die Liste (jede Minute) */
   function ladeListenKurse() {

@@ -30,7 +30,8 @@ import markt
 from datetime import datetime, timezone
 
 # ---------------- Einstellungen (hier darfst du rumspielen) ----------------
-START_KAPITAL = 1000.0          # virtuelle Euro insgesamt (wird auf die Coins verteilt)
+START_KAPITAL = 10000.0         # virtuelle Euro insgesamt (wird auf die Coins verteilt)
+NEUSTART = "2026-12-16 ehrlich 10k"   # wird das geändert, startet das Depot neu (das Gelernte bleibt)
 COINS = {                        # Name -> Kraken-Handelspaar
     "BTC": "XBTEUR",
     "ETH": "ETHEUR",
@@ -44,11 +45,20 @@ EMA_SCHNELL = 20                 # Startwert schneller Durchschnitt (Kerzen)
 EMA_LANGSAM = 50                 # Startwert langsamer Durchschnitt (Kerzen)
 LERNEN = True                    # Bot sucht sich selbst bessere Einstellungen (siehe lernen.py)
 LERNEN_ALLE_STUNDEN = 24         # wie oft er neu lernt
-GEBUEHR = 0.0026                 # 0,26 % auf die Positionsgröße, beim Öffnen und Schließen
+# --- Ehrliche Kosten wie bei Kraken Pro (Stand Dezember 2026) ---
+# Taker-Gebühr je Kauf/Verkauf, abhängig vom Handelsumsatz der letzten 30 Tage
+GEBUEHR_STUFEN = [(0, 0.0080), (2500, 0.0060), (10000, 0.0038), (25000, 0.0035),
+                  (50000, 0.0030), (100000, 0.0025), (250000, 0.0022), (500000, 0.0020)]
+GEBUEHR = GEBUEHR_STUFEN[0][1]   # wird bei jedem Lauf aus dem Umsatz neu bestimmt
+SLIPPAGE = {"XBTEUR": 0.0005, "ETHEUR": 0.0005}   # Kursabweichung beim Ausführen (große Coins)
+SLIPPAGE_STANDARD = 0.0015       # alle anderen Coins: 0,15 % schlechterer Kurs
+MARGIN_EROEFFNUNG = 0.0002       # 0,02 % Eröffnungsgebühr bei Hebel/Short
 HALTEKOSTEN_PRO_STUNDE = 0.00005 # 0,005 %/Std. (= 0,02 % alle 4 Std.) bei Hebel oder Short
-RESTMARGE = 0.10                 # Liquidation, wenn nur noch 10 % vom Einsatz übrig sind
+RESTMARGE = 0.40                 # Kraken liquidiert bei 40 % Margin-Level
+LIQ_GEBUEHR = 0.02               # plus 2 % Liquidationsgebühr auf die Positionsgröße
+UMSATZ_LAUF = []                 # Umsatz in diesem Lauf (für die Gebührenstufe)
 TAGESBILANZ_UM_UTC = 19          # 19 Uhr UTC = 20 Uhr deutsche Winterzeit
-KAPITAL_PRO_COIN = 1000.0 / 3    # so viel Spielgeld bekommt ein neu hinzugefügter Coin
+KAPITAL_PRO_COIN = START_KAPITAL / 3   # so viel Spielgeld bekommt ein neu hinzugefügter Coin
 STOP_LOSS = True                 # jede Position bekommt einen Stop-Loss, der mitwandert (Trailing-Stop)
 STOP_ATR = 2.5                   # Startwert: Abstand = 2,5 x ATR (typische Schwankung einer Kerze), lernt der Bot selbst
 STOP_CHART = "1h"                # auf diesem Chart wird die ATR gemessen
@@ -68,6 +78,8 @@ if os.path.exists(PORTFOLIO):
     COIN_NAMEN.update(_p.get("namen", {}))
 
 DATEI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data.json")
+ARCHIV_ORDNER = os.path.join(os.path.dirname(DATEI), "archiv")
+ARCHIV_TAGE = 28                 # Gedächtnis: so viele Tage 15-Min-Kerzen nutzt das Lernen
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 TESTDATEN = os.environ.get("TESTDATEN") == "1"
 
@@ -126,6 +138,7 @@ def neues_depot(preise):
         "trades": [],
         "verlauf": [],
         "letzte_tagesbilanz": "",
+        "neustart": NEUSTART,
     }
 
 
@@ -135,6 +148,8 @@ def lade_depot(preise, datei=None):
         return neues_depot(preise)
     with open(datei, encoding="utf-8") as f:
         d = json.load(f)
+    if d.get("neustart") != NEUSTART:
+        d = neustart(d, preise, datei)
     anzahl = max(1, len(d["coins"]))
     for c in d["coins"].values():
         c.setdefault("pos", None)
@@ -153,6 +168,94 @@ def lade_depot(preise, datei=None):
         if n not in COINS and c.get("aktiv", True):
             c["aktiv"], c["entfernen"] = False, True
     return d
+
+
+def neustart(alt, preise, datei):
+    """Neues Depot mit START_KAPITAL. Der alte Test kommt ins Archiv, das Gelernte bleibt."""
+    os.makedirs(ARCHIV_ORDNER, exist_ok=True)
+    name = os.path.splitext(os.path.basename(datei))[0]
+    with open(os.path.join(ARCHIV_ORDNER, f"{name}_bis_{jetzt().date().isoformat()}.json"), "w", encoding="utf-8") as f:
+        json.dump(alt, f, ensure_ascii=False, separators=(",", ":"))
+    d = neues_depot(preise)
+    if alt.get("lernen"):
+        d["lernen"] = alt["lernen"]
+        d["lernen"]["zuletzt_ts"] = 0          # mit den ehrlichen Kosten gleich neu lernen
+    for n, c in alt.get("coins", {}).items():  # gelernter Stil pro Coin bleibt
+        if n in d["coins"] and c.get("stil"):
+            d["coins"][n]["stil"] = c["stil"]
+    d["vorher"] = {"start": alt.get("start"), "ende": jetzt().isoformat(), "start_kapital": alt.get("start_kapital"),
+                   "wert": alt.get("wert"), "halten": alt.get("halten"), "trades": len(alt.get("trades", []))}
+    print("NEUSTART:", NEUSTART, "– alter Test archiviert, Wert war", alt.get("wert"))
+    return d
+
+
+def setze_gebuehr(depot, ts):
+    """Gebührenstufe aus dem Umsatz der letzten 30 Tage (wie bei Kraken)."""
+    global GEBUEHR
+    depot["umsatz"] = [u for u in depot.get("umsatz", []) if u[0] >= ts - 30 * 86400]
+    umsatz = sum(u[1] for u in depot["umsatz"])
+    GEBUEHR = GEBUEHR_STUFEN[0][1]
+    for grenze, rate in GEBUEHR_STUFEN:
+        if umsatz >= grenze:
+            GEBUEHR = rate
+    depot["gebuehr"], depot["umsatz_30t"] = GEBUEHR, round(umsatz, 2)
+    UMSATZ_LAUF.clear()
+
+
+def buche_umsatz(depot, ts):
+    if UMSATZ_LAUF:
+        depot.setdefault("umsatz", []).append([ts, round(sum(UMSATZ_LAUF), 2)])
+        depot["umsatz_30t"] = round(sum(u[1] for u in depot["umsatz"]), 2)
+        UMSATZ_LAUF.clear()
+
+
+def slip(c):
+    return SLIPPAGE.get(c.get("paar"), SLIPPAGE_STANDARD)
+
+
+def liquidieren(c):
+    """Kraken schließt bei 40 % Margin-Level und nimmt 2 % Gebühr. Gibt den Rest zurück."""
+    pos = c["pos"]
+    rest = max(0.0, RESTMARGE * pos["marge"] - LIQ_GEBUEHR * pos["menge"] * (pos["liq"] or pos["einstieg"]))
+    c["cash"] += rest
+    c["pos"] = None
+    UMSATZ_LAUF.append(pos["menge"] * (pos["liq"] or pos["einstieg"]))
+    return rest
+
+
+def archiv_speichern(name, k15, ts):
+    """Merkt sich jeden abgeschlossenen Tag an 15-Min-Kerzen dauerhaft (bleibendes Wissen)."""
+    heute = datetime.fromtimestamp(ts, timezone.utc).date()
+    tage = {}
+    for x in k15[:-1]:
+        tag = datetime.fromtimestamp(x["t"], timezone.utc).date()
+        if tag < heute:
+            tage.setdefault(tag, []).append(x)
+    ordner = os.path.join(ARCHIV_ORDNER, "kerzen", name)
+    for tag, liste in tage.items():
+        pfad = os.path.join(ordner, tag.isoformat() + ".json")
+        if len(liste) < 96 or os.path.exists(pfad):
+            continue
+        os.makedirs(ordner, exist_ok=True)
+        with open(pfad, "w", encoding="utf-8") as f:
+            json.dump([[x["t"], x["o"], x["h"], x["l"], x["c"]] for x in liste], f, separators=(",", ":"))
+
+
+def archiv_laden(name, k15, ts):
+    """Frische Kerzen + gemerkte Kerzen der letzten ARCHIV_TAGE Tage."""
+    alle = {x["t"]: x for x in k15}
+    ordner = os.path.join(ARCHIV_ORDNER, "kerzen", name)
+    if os.path.isdir(ordner):
+        grenze = ts - ARCHIV_TAGE * 86400
+        for datei in sorted(os.listdir(ordner)):
+            try:
+                with open(os.path.join(ordner, datei), encoding="utf-8") as f:
+                    for t, o, h, l, cl in json.load(f):
+                        if t >= grenze and t not in alle:
+                            alle[t] = {"t": t, "o": o, "h": h, "l": l, "c": cl}
+            except Exception as e:
+                print("Archiv-Datei kaputt:", datei, e)
+    return [alle[t] for t in sorted(alle)]
 
 
 def raeume_auf(depot, trade, meldungen):
@@ -205,9 +308,11 @@ def wert_coin(c, preis):
 def kaufe_invest(c, betrag, preis, zeit):
     """Investieren: Coin ohne Hebel kaufen und halten."""
     betrag = min(betrag, c["cash"])
-    menge = betrag * (1 - GEBUEHR) / preis
+    kurs = preis * (1 + slip(c))                 # man kauft etwas teurer als der angezeigte Kurs
+    menge = betrag * (1 - GEBUEHR) / kurs
     c["cash"] -= betrag
-    c["invest"] = {"menge": menge, "einstieg": preis, "einsatz": betrag, "seit": zeit.isoformat()}
+    c["invest"] = {"menge": menge, "einstieg": kurs, "einsatz": betrag, "seit": zeit.isoformat()}
+    UMSATZ_LAUF.append(betrag)
     return betrag
 
 
@@ -216,7 +321,9 @@ def verkaufe_invest(c, preis, spar=0.0):
     c["invest"] = None
     if not inv:
         return 0.0, 0.0
-    erloes = inv["menge"] * preis * (1 - GEBUEHR)
+    kurs = preis * (1 - slip(c))
+    erloes = inv["menge"] * kurs * (1 - GEBUEHR)
+    UMSATZ_LAUF.append(inv["menge"] * kurs)
     c["cash"] += erloes
     sparen(c, erloes - inv["einsatz"], spar)
     return erloes, erloes - inv["einsatz"]
@@ -238,20 +345,22 @@ def spar_text(betrag):
 
 def eroeffnen(c, richtung, preis, zeit, stop_abstand=None, einsatz=None):
     einsatz = c["cash"] if einsatz is None else min(einsatz, c["cash"])
+    kurs = preis * (1 + slip(c)) if richtung == "LONG" else preis * (1 - slip(c))   # ehrlich: etwas schlechter
     groesse = einsatz * HEBEL
-    gebuehr = groesse * GEBUEHR
+    gebuehr = groesse * GEBUEHR + (groesse * MARGIN_EROEFFNUNG if HEBEL > 1 or richtung == "SHORT" else 0.0)
     marge = einsatz - gebuehr
-    menge = groesse / preis
+    menge = groesse / kurs
     liq = None
     if HEBEL > 1 or richtung == "SHORT":
         abstand = (1 - RESTMARGE) * marge / menge
-        liq = preis - abstand if richtung == "LONG" else preis + abstand
+        liq = kurs - abstand if richtung == "LONG" else kurs + abstand
     c["cash"] -= einsatz
-    c["pos"] = {"richtung": richtung, "hebel": HEBEL, "einstieg": preis, "menge": menge,
+    c["pos"] = {"richtung": richtung, "hebel": HEBEL, "einstieg": kurs, "menge": menge,
                 "marge": marge, "einsatz": einsatz, "liq": liq, "seit": zeit.isoformat(),
-                "geprueft": int(zeit.timestamp())}
+                "geprueft": int(zeit.timestamp()), "gebuehren": round(gebuehr, 4)}
+    UMSATZ_LAUF.append(groesse)
     if stop_abstand:
-        setze_stop(c["pos"], preis, stop_abstand)
+        setze_stop(c["pos"], kurs, stop_abstand)
     return einsatz
 
 
@@ -300,7 +409,9 @@ def stop_nachruesten(pos, k, abstand, preis):
 
 def schliessen(c, preis, spar=0.0):
     pos = c["pos"]
-    erloes = max(0.0, pos["marge"] + gewinn(pos, preis) - pos["menge"] * preis * GEBUEHR)
+    kurs = preis * (1 - slip(c)) if pos["richtung"] == "LONG" else preis * (1 + slip(c))
+    erloes = max(0.0, pos["marge"] + gewinn(pos, kurs) - pos["menge"] * kurs * GEBUEHR)
+    UMSATZ_LAUF.append(pos["menge"] * kurs)
     c["cash"] += erloes
     c["pos"] = None
     sparen(c, erloes - pos["einsatz"], spar)
@@ -334,7 +445,18 @@ def main():
     preise = {n: k[kurz][-1]["c"] for n, k in kerzen.items()}
 
     depot = lade_depot(preise)
+    setze_gebuehr(depot, ts)
     meldungen, alarm = [], False
+
+    # Gedächtnis: abgeschlossene Tage dauerhaft speichern und fürs Lernen dazuladen
+    kerzen_lernen = {}
+    for n, k in kerzen.items():
+        try:
+            archiv_speichern(n, k[kurz], ts)
+            kerzen_lernen[n] = dict(k, **{kurz: archiv_laden(n, k[kurz], ts)})
+        except Exception as e:
+            print("Archiv-Problem bei", n, e)
+            kerzen_lernen[n] = k
 
     # 0. Selbst-Lernen (einmal am Tag): beste Einstellung an den letzten Tagen suchen
     lern = depot.setdefault("lernen", {})
@@ -345,15 +467,19 @@ def main():
         aktiv["stop"] = None
     cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
            "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART,
-           "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE}
+           "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "slippage": 0.001, "oeffnung": MARGIN_EROEFFNUNG,
+           "liq_gebuehr": LIQ_GEBUEHR}
     stile_neu = STIL_LERNEN and "stile" not in lern     # neue Funktion: gleich beim ersten Lauf lernen
     if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu):
         try:
-            erg = lernen.lerne(kerzen, ZEITRAHMEN, aktiv, cfg,
-                               {n: c.get("stil", "traden") for n, c in depot["coins"].items()})
+            erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,
+                               {n: c.get("stil", "traden") for n, c in depot["coins"].items()}, lern.get("erfahrung"))
             aktiv = erg["aktiv"]
             lern.update({"aktiv": aktiv, "zuletzt": zeit.isoformat(), "zuletzt_ts": ts,
-                         "tabelle": erg["tabelle"], "lern_tage": erg["lern_tage"], "pruef_tage": erg["pruef_tage"]})
+                         "tabelle": erg["tabelle"], "lern_tage": erg["lern_tage"], "pruef_tage": erg["pruef_tage"],
+                         "erfahrung": erg["erfahrung"], "lerntage": lern.get("lerntage", 0) + 1,
+                         "gedaechtnis_tage": round(max(len(k[kurz]) for k in kerzen_lernen.values())
+                                                   * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR})
             lern.setdefault("historie", []).append({"zeit": zeit.isoformat(), "wechsel": erg["wechsel"], "aktiv": aktiv,
                                                     "vorher": erg["vorher"], "bester": erg["bester"]})
             lern["historie"] = lern["historie"][-30:]
@@ -430,11 +556,11 @@ def main():
                 getroffen = (min(x["l"] for x in zeitraum) <= pos["liq"]) if pos["richtung"] == "LONG" \
                     else (max(x["h"] for x in zeitraum) >= pos["liq"])
                 if getroffen or pos["marge"] <= pos["einsatz"] * RESTMARGE:
-                    trade(name, "Liquidation", pos["liq"], 0.0, -pos["einsatz"], pos["hebel"])
+                    rest = liquidieren(c)    # Kraken: Schluss bei 40 %, dazu 2 % Gebühr
+                    trade(name, "Liquidation", pos["liq"], rest, rest - pos["einsatz"], pos["hebel"])
                     meldungen.append(f"💥 {name} {pos['richtung']} {pos['hebel']}x LIQUIDIERT bei "
-                                     f"{euro(pos['liq'])} – Einsatz {euro(pos['einsatz'])} ist weg")
+                                     f"{euro(pos['liq'])} – von {euro(pos['einsatz'])} Einsatz bleiben {euro(rest)}")
                     alarm = True
-                    c["pos"] = None      # nur der Einsatz ist weg, der Rest vom Guthaben bleibt
                     pos = None
             if pos:
                 pos["geprueft"] = ts
@@ -456,7 +582,7 @@ def main():
             if soll in ("investieren", "beides") and c["cash"] > 1:
                 anteil = c["cash"] if soll == "investieren" else c["cash"] / 2
                 betrag = kaufe_invest(c, anteil, preis, zeit)
-                trade(name, "Investiert", preis, betrag, None, 1)
+                trade(name, "Investiert", c["invest"]["einstieg"], betrag, None, 1)
                 meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel)")
         stil = c.get("stil", "traden") if STIL_LERNEN else "traden"
 
@@ -501,7 +627,7 @@ def main():
         if einsatz >= 1:
             guthaben = c["cash"]
             einsatz = eroeffnen(c, ziel, preis, zeit, abstand, einsatz)
-            trade(name, ziel.capitalize() + " eröffnet", preis, einsatz)
+            trade(name, ziel.capitalize() + " eröffnet", c["pos"]["einstieg"], einsatz)
             pfeil = "🟢" if ziel == "LONG" else "🔴"
             stop_text = f", Stop {euro(c['pos']['stop'])}" if c["pos"].get("stop") else ""
             meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} ({round(einsatz / guthaben * 100)} % vom Guthaben) "
@@ -514,6 +640,7 @@ def main():
                   "pleite": c["cash"] <= 1 and not c["pos"] and not c.get("invest")})
 
     # Gesamtwert und Vergleich "einfach nur halten"
+    buche_umsatz(depot, ts)
     wert, halten = depot_werte(depot, preise)
 
     depot["verlauf"].append({"zeit": zeit.isoformat(), "wert": round(wert, 2), "halten": round(halten, 2)})

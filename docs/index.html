@@ -114,6 +114,7 @@ tr.neu td{animation:fu 2.5s}
 </style>
 </head>
 <body>
+<script src="pin.js"></script>
 <div class="wrap">
   <header>
     <div class="logo">&#9670; KRYPTO<b>BOT</b></div>
@@ -176,10 +177,11 @@ tr.neu td{animation:fu 2.5s}
     <div class="ch"><div class="lbl">&#129504; Bot-Gehirn &middot; lernt t&auml;glich selbst</div><div class="ks num" id="l_info"></div></div>
     <div class="tfs" id="l_aktiv"></div>
     <div class="ks" id="l_text" style="margin:6px 0 10px"></div>
+    <div class="ks" id="l_kosten" style="margin:0 0 12px;line-height:1.5"></div>
     <div id="l_stile" style="display:none;margin-bottom:12px"><div class="lbl" style="margin-bottom:6px">Stil pro Coin &middot; Ergebnis in der Pr&uuml;fphase</div>
       <div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>&#9889; Traden</th><th>&#128200; Investieren</th><th>&#128256; Beides</th><th>Gew&auml;hlt</th></tr></thead><tbody id="l_stil_tab"></tbody></table></div>
       <div class="ks" style="margin-top:6px">Bewertet wird Gewinn minus Risiko (halber gr&ouml;&szlig;ter R&uuml;ckgang zwischendurch). Gewechselt wird nur, wenn ein Stil in der Lernphase vorne lag und in der Pr&uuml;fphase klar besser war.</div></div>
-    <div class="tw"><table class="lern"><thead><tr><th>Einstellung</th><th>Lernphase</th><th>Pr&uuml;fphase</th><th></th></tr></thead><tbody id="l_tab"><tr><td colspan="4" class="muted">Lernt beim n&auml;chsten Bot-Lauf zum ersten Mal.</td></tr></tbody></table></div>
+    <div class="tw"><table class="lern"><thead><tr><th>Einstellung</th><th>Lernphase</th><th>Pr&uuml;fphase</th><th>Erfahrung</th><th></th></tr></thead><tbody id="l_tab"><tr><td colspan="5" class="muted">Lernt beim n&auml;chsten Bot-Lauf zum ersten Mal.</td></tr></tbody></table></div>
     <div class="hist" id="l_hist"></div>
   </div>
 
@@ -632,10 +634,17 @@ function zeigeLernen() {
     (stopAkt ? '<span class="tf a">' + stopText(stopAkt) + '</span>' : "");
   var naechst = Math.max(0, (Date.parse(l.zuletzt) + 864e5 - Date.now()) / 36e5);
   $("l_info").textContent = "Zuletzt " + zeit(l.zuletzt) + " · wieder in ca. " + Math.ceil(naechst) + " Std.";
-  $("l_text").textContent = "Getestet an den letzten " + zahl(l.lern_tage + l.pruef_tage) + " Tagen: erste Hälfte zum Lernen, zweite Hälfte zum Prüfen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist. Dabei testet er auch, wie weit weg der Stop-Loss sein sollte: 1,5×, 2,5× oder 4× ATR (ATR = typische Schwankung einer 1-Stunden-Kerze).";
+  var dd = S.depot, kt = $("l_kosten");
+  kt.innerHTML = (dd.gebuehr ? "🧾 <b>Ehrliche Kosten wie bei Kraken:</b> Gebühr jetzt " + zahl(dd.gebuehr * 100) + " % pro Kauf und Verkauf (sinkt mit mehr Umsatz · letzte 30 Tage: " + eur(dd.umsatz_30t || 0) +
+    ") · Kursabweichung 0,05–0,15 % · Hebel-Zinsen 0,02 % je 4 Std. · Liquidation schon bei 40 % Rest plus 2 % Gebühr." : "") +
+    (dd.vorher && dd.vorher.wert ? "<br>📁 Erster Test mit " + eur(dd.vorher.start_kapital) + ": " + vz(dd.vorher.wert / dd.vorher.start_kapital * 100 - 100) + zahl(dd.vorher.wert / dd.vorher.start_kapital * 100 - 100) +
+      " % (nur halten: " + vz(dd.vorher.halten / dd.vorher.start_kapital * 100 - 100) + zahl(dd.vorher.halten / dd.vorher.start_kapital * 100 - 100) + " %) – im Archiv gespeichert." : "");
+  $("l_text").textContent = (l.gedaechtnis_tage ? "🧠 Gedächtnis: " + Math.round(l.gedaechtnis_tage) + " Tage Kursdaten · " + (l.lerntage || 0) + " Lerntage Erfahrung (wird jeden Tag mehr, alte Erkenntnisse zählen weiter mit). " : "") +
+    "Getestet an den letzten " + zahl(l.lern_tage + l.pruef_tage) + " Tagen: erste Hälfte zum Lernen, zweite Hälfte zum Prüfen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist. Dabei testet er auch, wie weit weg der Stop-Loss sein sollte: 1,5×, 2,5× oder 4× ATR (ATR = typische Schwankung einer 1-Stunden-Kerze).";
   $("l_tab").innerHTML = (l.tabelle || []).map(function (t) {
     var akt = t.schnell === a.schnell && t.langsam === a.langsam && t.einstieg === a.einstieg && (a.stop === undefined || t.stop === a.stop);
-    return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + '</td><td data-l="">' + (akt ? "✔ aktiv" : "") + "</td></tr>";
+    return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + '</td><td data-l="Erfahrung">' +
+      (t.erfahrung !== undefined ? prozent(1 + t.erfahrung) + ' <span class="muted" style="font-size:11px">(' + t.tage + " T.)</span>" : "–") + '</td><td data-l="">' + (akt ? "✔ aktiv" : "") + "</td></tr>";
   }).join("");
   var st = l.stile, box = $("l_stile");
   box.style.display = st && S.depot.stil_lernen ? "" : "none";

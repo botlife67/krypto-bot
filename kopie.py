@@ -89,6 +89,7 @@ def main():
     kerzen = {n: bot.hole_kerzen(p, 15) for n, p in bot.COINS.items()}
     preise = {n: k[-1]["c"] for n, k in kerzen.items()}
     depot = lade_depot(preise)
+    bot.setze_gebuehr(depot, ts)          # gleiche ehrliche Kraken-Kosten wie der eigene Bot
     meldungen, alarm = [], False
 
     # 1. Top-Trader auswählen (einmal am Tag)
@@ -143,10 +144,11 @@ def main():
                 getroffen = (min(x["l"] for x in zeitraum) <= pos["liq"]) if pos["richtung"] == "LONG" \
                     else (max(x["h"] for x in zeitraum) >= pos["liq"])
                 if getroffen or pos["marge"] <= pos["einsatz"] * bot.RESTMARGE:
-                    trade(name, "Liquidation", pos["liq"], 0.0, -pos["einsatz"], pos["hebel"])
-                    meldungen.append(f"💥 {name} {pos['richtung']} LIQUIDIERT – Einsatz {bot.euro(pos['einsatz'])} ist weg")
+                    rest = bot.liquidieren(c)
+                    trade(name, "Liquidation", pos["liq"], rest, rest - pos["einsatz"], pos["hebel"])
+                    meldungen.append(f"💥 {name} {pos['richtung']} LIQUIDIERT – von {bot.euro(pos['einsatz'])} bleiben {bot.euro(rest)}")
                     alarm = True
-                    c["pos"], c["cash"], pos = None, 0.0, None
+                    pos = None
             if pos:
                 pos["geprueft"] = ts
 
@@ -173,12 +175,13 @@ def main():
         c.update({"preis": preis, "konsens": {"long": lang, "short": kurz},
                   "signal": "KAUFEN" if lang > kurz else "VERKAUFEN", "pleite": c["cash"] <= 1 and not c["pos"]})
 
+    bot.buche_umsatz(depot, ts)
     wert, halten = bot.depot_werte(depot, preise)
     depot["verlauf"].append({"zeit": zeit.isoformat(), "wert": round(wert, 2), "halten": round(halten, 2)})
     depot["verlauf"] = depot["verlauf"][-3500:]
     depot["trades"] = depot["trades"][-300:]
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
-                  "hebel": bot.HEBEL, "short": bot.SHORT_ERLAUBT, "modus": "kopie"})
+                  "hebel": bot.HEBEL, "short": bot.SHORT_ERLAUBT, "modus": "kopie", "gebuehr": bot.GEBUEHR})
 
     if meldungen:
         bot.push("Top-Trader-Bot: LIQUIDATION!" if alarm else "Top-Trader-Bot hat gehandelt",

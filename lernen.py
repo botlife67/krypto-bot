@@ -31,6 +31,8 @@ STOP_OPTIONEN = [1.5, 2.5, 4.0]                        # Stop-Abstand in ATR (en
 ATR_KERZEN = 14                                        # ATR = Durchschnitt der letzten 14 Kerzen
 STILE = ["traden", "investieren", "beides"]            # zwischen diesen Stilen wählt der Bot pro Coin
 RISIKO_GEWICHT = 0.5                                   # Bewertung = Gewinn - 0,5 x größter Rückgang
+ERFAHRUNG_NEU = 0.2                                    # Gedächtnis: neuer Lerntag zählt 20 %, das Bisherige 80 %
+ERFAHRUNG_MIN_TAGE = 3                                 # ab so vielen Lerntagen zählt die Erfahrung beim Wechsel mit
 
 
 def ema_reihe(werte, n):
@@ -99,7 +101,8 @@ def einsatz_berechnen(cash, preis, stop_abst, einig, rueckgang, cfg):
     elif rueckgang > 0.10:
         faktor *= 0.5
     stop_rel = stop_abst / preis if stop_abst else 0.05
-    groesse = cash * cfg["risiko"] * faktor / (stop_rel + 2 * cfg["gebuehr"])
+    kosten = 2 * (cfg["gebuehr"] + cfg.get("slippage", 0.0)) + cfg.get("oeffnung", 0.0)
+    groesse = cash * cfg["risiko"] * faktor / (stop_rel + kosten)
     return max(0.0, min(cash, groesse / cfg["hebel"]))
 
 
@@ -118,6 +121,7 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
     anzahl = len(zeitrahmen)
     mehrheit = anzahl // 2 + 1
     hebel, gebuehr, spar = cfg["hebel"], cfg["gebuehr"], cfg.get("sparquote") or 0.0
+    slip, oeffnung, liq_geb = cfg.get("slippage", 0.0), cfg.get("oeffnung", 0.0), cfg.get("liq_gebuehr", 0.0)
     halte = cfg["haltekosten"] * sek_kurz / 3600
     cash, gespart, pos, letzter, hoch = 1.0, 0.0, None, None, 1.0
 
@@ -127,6 +131,7 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
 
     def schliessen(p, kurs):
         nonlocal cash, gespart
+        kurs = kurs * (1 - slip) if p["r"] == "L" else kurs * (1 + slip)     # ehrlich: etwas schlechter
         erloes = max(0.0, wert_pos(p, kurs) - p["menge"] * kurs * gebuehr)
         cash += erloes
         if spar and erloes > p["einsatz"]:
@@ -160,7 +165,8 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
                 getroffen = pos["liq"] and ((pos["r"] == "L" and k["l"] <= pos["liq"]) or
                                             (pos["r"] == "S" and k["h"] >= pos["liq"]))
                 if getroffen or pos["marge"] <= pos["einsatz"] * cfg["restmarge"]:
-                    pos = None       # Einsatz weg, der Rest vom Guthaben bleibt
+                    cash += max(0.0, cfg["restmarge"] * pos["marge"] - liq_geb * pos["menge"] * (pos["liq"] or preis))
+                    pos = None       # Kraken schließt bei 40 %, minus Liquidationsgebühr
                     continue
 
         auf = sum(reihen[tf][zeiger[tf]][1] for tf in reihen)
@@ -178,16 +184,17 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
             einig = (auf if ziel == "L" else ab) / anzahl
             einsatz = einsatz_berechnen(cash, preis, abst, einig, 1 - gesamt / hoch, cfg)
             if einsatz > 1e-6:
+                kurs = preis * (1 + slip) if ziel == "L" else preis * (1 - slip)
                 groesse = einsatz * hebel
-                marge = einsatz - groesse * gebuehr
-                menge = groesse / preis
+                marge = einsatz - groesse * (gebuehr + (oeffnung if hebel > 1 or ziel == "S" else 0.0))
+                menge = groesse / kurs
                 liq = None
                 if hebel > 1 or ziel == "S":
                     abstand = (1 - cfg["restmarge"]) * marge / menge
-                    liq = preis - abstand if ziel == "L" else preis + abstand
-                pos = {"r": ziel, "ein": preis, "menge": menge, "marge": marge, "einsatz": einsatz, "liq": liq}
+                    liq = kurs - abstand if ziel == "L" else kurs + abstand
+                pos = {"r": ziel, "ein": kurs, "menge": menge, "marge": marge, "einsatz": einsatz, "liq": liq}
                 if abst:
-                    pos.update({"abst": abst, "ext": preis, "stop": preis - abst if ziel == "L" else preis + abst})
+                    pos.update({"abst": abst, "ext": kurs, "stop": kurs - abst if ziel == "L" else kurs + abst})
                 cash -= einsatz
         if kurve is not None:
             kurve.append((jetzt, cash + gespart + (wert_pos(pos, preis) if pos else 0.0)))
@@ -201,7 +208,7 @@ def invest_test(alle, zeitrahmen, von, bis, cfg, kurve=None):
     """Kaufen und halten zwischen 'von' und 'bis', ohne Hebel. Startkapital 1.0."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek = zeitrahmen[kurz] * 60
-    g = cfg["gebuehr"]
+    g = cfg["gebuehr"] + cfg.get("slippage", 0.0)
     erster = letzter = None
     for k in alle[kurz][:-1]:
         jetzt = k["t"] + sek
@@ -254,7 +261,11 @@ def lerne_stile(kerzen, zeitrahmen, p, cfg, stile, start, mitte, ende):
     return ergebnis
 
 
-def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None):
+def schluessel_text(t):
+    return f"{t['schnell']}/{t['langsam']}/{t['einstieg']}/{t.get('stop')}"
+
+
+def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None, erfahrung=None):
     """kerzen: {coin: {zeitrahmen: [kerzen]}}. Gibt das Lernergebnis zurück."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek = zeitrahmen[kurz] * 60
@@ -274,8 +285,19 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None):
     gleich = lambda a, b: schluessel(a) == schluessel(b)
     aktuell = next((t for t in tabelle if gleich(t, aktiv)), None) or \
         teste(aktiv["schnell"], aktiv["langsam"], aktiv["einstieg"], aktiv.get("stop"))
+    # Bleibendes Wissen: jedes Prüfergebnis fließt in die Erfahrung ein (alte Tage zählen weiter mit)
+    erf = dict(erfahrung or {})
+    for t in tabelle + ([aktuell] if aktuell not in tabelle else []):
+        k, alt = schluessel_text(t), erf.get(schluessel_text(t))
+        wert = t["pruef"] - 1
+        erf[k] = {"note": round(wert if not alt else alt["note"] * (1 - ERFAHRUNG_NEU) + wert * ERFAHRUNG_NEU, 5),
+                  "tage": (alt["tage"] + 1) if alt else 1}
+        t["erfahrung"], t["tage"] = erf[k]["note"], erf[k]["tage"]
     bester = max(tabelle, key=lambda t: t["lern"])
     wechsel = not gleich(bester, aktuell) and bester["pruef"] > aktuell["pruef"] + MINDEST_VORSPRUNG
+    if wechsel and bester["tage"] >= ERFAHRUNG_MIN_TAGE and aktuell["tage"] >= ERFAHRUNG_MIN_TAGE \
+            and bester["erfahrung"] < aktuell["erfahrung"]:
+        wechsel = False        # war über die letzten Lerntage schlechter als die aktuelle Einstellung
     neu = bester if wechsel else aktuell
     stil_erg = lerne_stile(kerzen, zeitrahmen, neu, cfg, stile, start, mitte, ende)
     return {
@@ -284,4 +306,5 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None):
         "wechsel": wechsel, "bester": bester, "vorher": aktuell,
         "tabelle": sorted(tabelle, key=lambda t: -t["lern"]),
         "lern_tage": round((mitte - start) / 86400, 1), "pruef_tage": round((ende - mitte) / 86400, 1),
+        "erfahrung": erf,
     }

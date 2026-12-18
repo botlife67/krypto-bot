@@ -23,11 +23,12 @@ import math
 import os
 import random
 import time
+import urllib.error
 import urllib.request
 
 import lernen
 import markt
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 
 # ---------------- Einstellungen (hier darfst du rumspielen) ----------------
 START_KAPITAL = 10000.0         # virtuelle Euro insgesamt (wird auf die Coins verteilt)
@@ -90,7 +91,9 @@ if os.path.exists(PORTFOLIO):
 
 DATEI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data.json")
 ARCHIV_ORDNER = os.path.join(os.path.dirname(DATEI), "archiv")
-ARCHIV_TAGE = 28                 # Gedächtnis: so viele Tage 15-Min-Kerzen nutzt das Lernen
+ARCHIV_TAGE = 365                # Gedächtnis: so viele Tage 15-Min-Kerzen nutzt das Lernen
+WISSEN_LADEN = True              # fehlende ältere Tage einmalig von Bitstamp (EUR) nachladen = Wissen aus 1 Jahr
+WISSEN_ABRUFE_PRO_LAUF = 120     # höchstens so viele Downloads pro Bot-Lauf (je ~10 Tage), Rest beim nächsten Lauf
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 TESTDATEN = os.environ.get("TESTDATEN") == "1"
 
@@ -250,6 +253,105 @@ def archiv_speichern(name, k15, ts):
         os.makedirs(ordner, exist_ok=True)
         with open(pfad, "w", encoding="utf-8") as f:
             json.dump([[x["t"], x["o"], x["h"], x["l"], x["c"]] for x in liste], f, separators=(",", ":"))
+
+
+def wissen_datei():
+    pfad = os.path.join(ARCHIV_ORDNER, "wissen.json")
+    try:
+        with open(pfad, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def hole_bitstamp(name, von, anzahl=1000):
+    """15-Min-Kerzen von Bitstamp (EUR) ab Zeitpunkt 'von' – nur für das Wissen aus der Vergangenheit."""
+    time.sleep(0.3)
+    url = f"https://www.bitstamp.net/api/v2/ohlc/{name.lower()}eur/?step=900&limit={anzahl}&start={von}"
+    req = urllib.request.Request(url, headers={"User-Agent": "spielgeld-bot"})
+    with urllib.request.urlopen(req, timeout=20) as r:
+        daten = json.load(r)
+    return [{"t": int(x["timestamp"]), "o": float(x["open"]), "h": float(x["high"]),
+             "l": float(x["low"]), "c": float(x["close"])} for x in daten["data"]["ohlc"]]
+
+
+def wissen_nachladen(name, ts, budget):
+    """Füllt das Archiv mit älteren Tagen (bis ARCHIV_TAGE zurück), die der Bot noch nicht kennt.
+    Tage, die er selbst bei Kraken gespeichert hat, bleiben unverändert. Gibt die benutzten Abrufe zurück."""
+    if budget <= 0:
+        return 0
+    ordner = os.path.join(ARCHIV_ORDNER, "kerzen", name)
+    vorhanden = set(os.listdir(ordner)) if os.path.isdir(ordner) else set()
+    wissen = wissen_datei()
+    info = wissen.setdefault(name, {"quelle": "Bitstamp", "fehlt": []})
+    if info.get("nicht_verfuegbar"):
+        return 0
+    heute = datetime.fromtimestamp(ts, timezone.utc).date()
+    fehlend = sorted(d for d in (heute - timedelta(days=i) for i in range(2, ARCHIV_TAGE + 1))
+                     if d.isoformat() + ".json" not in vorhanden and d.isoformat() not in info["fehlt"])
+    abrufe = 0
+    tag_start = lambda d: int(datetime(d.year, d.month, d.day, tzinfo=timezone.utc).timestamp())
+    while fehlend and abrufe < budget:
+        von = tag_start(fehlend[0])
+        try:
+            kerzen = hole_bitstamp(name, von)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                info["nicht_verfuegbar"] = True
+                print("Wissen:", name, "gibt es bei Bitstamp nicht")
+            break
+        abrufe += 1
+        neu = {x["t"]: x for x in kerzen if x["t"] >= von}
+        if not neu:
+            break
+        letzte, fertig = max(neu), 0
+        for d in list(fehlend):
+            start = tag_start(d)
+            if start + 86400 - 900 > letzte:
+                break                                   # Tag noch nicht komplett -> nächster Abruf
+            fehlend.remove(d)
+            fertig += 1
+            echte = [neu[t] for t in range(start, start + 86400, 900) if t in neu]
+            if len(echte) < 48:
+                info["fehlt"].append(d.isoformat())     # an dem Tag gab es (noch) keinen Handel
+                continue
+            vorher, tag = echte[0]["o"], []
+            for t in range(start, start + 86400, 900):
+                x = neu.get(t) or {"o": vorher, "h": vorher, "l": vorher, "c": vorher}
+                tag.append([t, x["o"], x["h"], x["l"], x["c"]])
+                vorher = x["c"]
+            os.makedirs(ordner, exist_ok=True)
+            with open(os.path.join(ordner, d.isoformat() + ".json"), "w", encoding="utf-8") as f:
+                json.dump(tag, f, separators=(",", ":"))
+        if not fertig:                                  # nichts Brauchbares: Tag überspringen
+            info["fehlt"].append(fehlend.pop(0).isoformat())
+    os.makedirs(ARCHIV_ORDNER, exist_ok=True)
+    info["tage"] = len([x for x in os.listdir(ordner) if x.endswith(".json")]) if os.path.isdir(ordner) else 0
+    with open(os.path.join(ARCHIV_ORDNER, "wissen.json"), "w", encoding="utf-8") as f:
+        json.dump(wissen, f, ensure_ascii=False, separators=(",", ":"))
+    return abrufe
+
+
+def verdichten(k15, minuten):
+    """Baut aus 15-Min-Kerzen größere Kerzen (1h, 4h) – nur vollständige."""
+    sek, gruppen = minuten * 60, {}
+    for x in k15[:-1]:
+        gruppen.setdefault(x["t"] // sek * sek, []).append(x)
+    voll = minuten // 15
+    return [{"t": t, "o": g[0]["o"], "h": max(y["h"] for y in g), "l": min(y["l"] for y in g), "c": g[-1]["c"]}
+            for t, g in sorted(gruppen.items()) if len(g) == voll]
+
+
+def lern_kerzen(k, kurz, lang15):
+    """Kerzen fürs Lernen: lange 15-Min-Reihe + daraus gebaute ältere 1h/4h-Kerzen vor den Kraken-Kerzen."""
+    out = {kurz: lang15}
+    for tf, m in ZEITRAHMEN.items():
+        if tf == kurz:
+            continue
+        nativ = k[tf]
+        alt = [x for x in verdichten(lang15, m) if not nativ or x["t"] < nativ[0]["t"]]
+        out[tf] = alt + nativ
+    return out
 
 
 def archiv_laden(name, k15, ts):
@@ -461,10 +563,15 @@ def main():
 
     # Gedächtnis: abgeschlossene Tage dauerhaft speichern und fürs Lernen dazuladen
     kerzen_lernen = {}
+    budget = WISSEN_ABRUFE_PRO_LAUF if WISSEN_LADEN and not TESTDATEN else 0
     for n, k in kerzen.items():
         try:
             archiv_speichern(n, k[kurz], ts)
-            kerzen_lernen[n] = dict(k, **{kurz: archiv_laden(n, k[kurz], ts)})
+            try:
+                budget -= wissen_nachladen(n, ts, budget)
+            except Exception as e:
+                print("Wissen nachladen klappt gerade nicht bei", n, e)
+            kerzen_lernen[n] = lern_kerzen(k, kurz, archiv_laden(n, k[kurz], ts))
         except Exception as e:
             print("Archiv-Problem bei", n, e)
             kerzen_lernen[n] = k
@@ -487,7 +594,9 @@ def main():
         meldungen.append(f"⚡ Neuer Modus: {MODUS.upper()} – Hebel {HEBEL}x, Einstieg ab {EINSTIEG_STIMMEN} von "
                          f"{len(ZEITRAHMEN)} Charts, Stop-Loss darf bis {round(RISIKO_PRO_TRADE * 100)} % kosten")
         depot["bot_modus"] = MODUS
-    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu):
+    wissen_tage = {n: round(len(k[kurz]) * ZEITRAHMEN[kurz] / 1440) for n, k in kerzen_lernen.items()}
+    mehr_wissen = sum(wissen_tage.values()) > lern.get("wissen_summe", 0) * 1.2 + 5   # viel Neues dazu: gleich lernen
+    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen):
         try:
             erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,
                                {n: c.get("stil", "traden") for n, c in depot["coins"].items()}, lern.get("erfahrung"))
@@ -496,7 +605,10 @@ def main():
                          "tabelle": erg["tabelle"], "lern_tage": erg["lern_tage"], "pruef_tage": erg["pruef_tage"],
                          "erfahrung": erg["erfahrung"], "lerntage": lern.get("lerntage", 0) + 1,
                          "gedaechtnis_tage": round(max(len(k[kurz]) for k in kerzen_lernen.values())
-                                                   * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR})
+                                                   * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR,
+                         "wissen_summe": sum(wissen_tage.values())})
+            if mehr_wissen and lern.get("lerntage", 0) > 1:
+                meldungen.append(f"📚 Neues Wissen: {max(wissen_tage.values())} Tage Kursgeschichte – Bot hat damit neu gelernt")
             lern.setdefault("historie", []).append({"zeit": zeit.isoformat(), "wechsel": erg["wechsel"], "aktiv": aktiv,
                                                     "vorher": erg["vorher"], "bester": erg["bester"]})
             lern["historie"] = lern["historie"][-30:]
@@ -667,7 +779,7 @@ def main():
                   "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
                   "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg,
                   "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN,
-                  "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE,
+                  "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "wissen": wissen_tage,
                   "gespart": round(sum(c.get("gespart", 0.0) for c in depot["coins"].values()), 2)})
 
     plus = wert - depot["start_kapital"]

@@ -66,6 +66,17 @@ STIL_LERNEN = True               # Bot wählt pro Coin: traden, investieren (kau
 STIL_NAMEN = {"traden": "Traden", "investieren": "Investieren", "beides": "Beides"}
 RISIKO_PRO_TRADE = 0.02          # Einsatz so wählen, dass ein Stop-Loss höchstens 2 % vom Guthaben kostet
 SPARQUOTE = 0.30                 # 30 % von jedem Gewinn kommen in den Spartopf und werden nie mehr riskiert
+VERLUST_BREMSE = True            # nach Verlusten kleinere Einsätze
+
+# --- Modus: "sparen" = vorsichtig (Werte oben) · "risiko" = hoher Einsatz für dicke Gewinne ---
+MODUS = "risiko"
+if MODUS == "risiko":
+    HEBEL = 5                    # Kraken erlaubt bei BTC, ETH, XRP bis 10x
+    EINSTIEG_STIMMEN = 2         # schon einsteigen, wenn 2 von 3 Charts einig sind
+    RISIKO_PRO_TRADE = 0.10      # ein Stop-Loss darf bis zu 10 % vom Guthaben kosten
+    SPARQUOTE = 0.0              # kein Spartopf: Gewinne werden wieder eingesetzt
+    VERLUST_BREMSE = False       # keine Bremse nach Verlusten
+    lernen.STIMMEN_OPTIONEN = [2]
 # ---------------------------------------------------------------------------
 
 # Die Coins kommen aus portfolio.json (wird über die App geändert)
@@ -468,8 +479,14 @@ def main():
     cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
            "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART,
            "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "slippage": 0.001, "oeffnung": MARGIN_EROEFFNUNG,
-           "liq_gebuehr": LIQ_GEBUEHR}
+           "liq_gebuehr": LIQ_GEBUEHR, "bremse": VERLUST_BREMSE}
     stile_neu = STIL_LERNEN and "stile" not in lern     # neue Funktion: gleich beim ersten Lauf lernen
+    if depot.get("bot_modus") != MODUS:                  # Modus gewechselt: sofort mit den neuen Regeln lernen
+        lern["zuletzt_ts"] = 0
+        aktiv["einstieg"] = min(aktiv.get("einstieg", EINSTIEG_STIMMEN), max(lernen.STIMMEN_OPTIONEN))
+        meldungen.append(f"⚡ Neuer Modus: {MODUS.upper()} – Hebel {HEBEL}x, Einstieg ab {EINSTIEG_STIMMEN} von "
+                         f"{len(ZEITRAHMEN)} Charts, Stop-Loss darf bis {round(RISIKO_PRO_TRADE * 100)} % kosten")
+        depot["bot_modus"] = MODUS
     if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu):
         try:
             erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,

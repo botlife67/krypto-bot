@@ -96,7 +96,9 @@ def einsatz_berechnen(cash, preis, stop_abst, einig, rueckgang, cfg):
     if not cfg.get("risiko"):
         return cash
     faktor = 1.0 if einig >= 0.999 else 0.6
-    if rueckgang > 0.20:
+    if not cfg.get("bremse", True):
+        pass
+    elif rueckgang > 0.20:
         faktor *= 0.25
     elif rueckgang > 0.10:
         faktor *= 0.5

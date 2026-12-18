@@ -21,6 +21,8 @@ import urllib.request
 
 import bot
 
+bot.HEBEL = 2   # der Top-Trader-Bot bleibt bei 2x Hebel, egal welcher Modus beim eigenen Bot läuft
+
 ANZAHL_TRADER = 20
 MIN_KONTO = 100_000          # Dollar
 MIN_HALTER = 4               # so viele Top-Trader müssen den Coin halten

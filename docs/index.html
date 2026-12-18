@@ -500,7 +500,7 @@ function zeigeSignal() {
   var c = d.coins[S.coin]; if (!c) return;
   var anz = (d.zeitrahmen || []).length || 1, noetig = d.einstieg_stimmen || anz;
   $("sigcoin").textContent = S.coin;
-  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.stop_loss ? " · STOP-LOSS" : "") + (d.sparquote ? " · SPARMODUS" : "") + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
+  $("hebel").textContent = "HEBEL " + d.hebel + "x · " + anz + " CHARTS" + (d.stop_loss ? " · STOP-LOSS" : "") + (d.sparquote ? " · SPARMODUS" : "") + (d.bot_modus === "risiko" ? " · RISIKO-MODUS" : "") + (d.lernen && d.lernen.aktiv ? " · LERNT" : "");
   var b = badge(c), be = $("badge"); be.className = "posbadge " + b.k; be.textContent = b.t;
   $("tfs").innerHTML = tfHtml(c);
   var auf = c.stimmen === undefined ? (c.signal === "KAUFEN" ? anz : 0) : c.stimmen, ab = anz - auf, s = $("sig");
@@ -510,7 +510,8 @@ function zeigeSignal() {
   else if (c.pos) txt = "Der Bot bleibt " + c.pos.richtung + ", bis die Mehrheit der Charts dagegen zeigt" + (c.pos.stop ? " oder der Stop-Loss greift. Läuft der Kurs in die richtige Richtung, zieht der Bot den Stop automatisch nach." : ".");
   else if (c.stop_sperre) txt = "Der Stop-Loss hat ausgelöst. Der Bot geht erst wieder " + c.stop_sperre + ", wenn das Signal einmal weg war und neu entsteht.";
   else txt = "Der Bot steigt erst ein, wenn " + (noetig === anz ? "alle " + anz : noetig + " von " + anz) + " Charts in dieselbe Richtung zeigen." +
-    (d.risiko ? " Er setzt dann nur so viel ein, dass ein Stop-Loss höchstens " + Math.round(d.risiko * 100) + " % vom Guthaben kostet." : "");
+    (d.risiko ? (d.bot_modus === "risiko" ? " Risiko-Modus: hoher Einsatz – ein Stop-Loss darf bis zu " + Math.round(d.risiko * 100) + " % vom Guthaben kosten."
+      : " Er setzt dann nur so viel ein, dass ein Stop-Loss höchstens " + Math.round(d.risiko * 100) + " % vom Guthaben kostet.") : "");
   var stil = d.stil_lernen ? (c.stil || "traden") : null;
   if (stil === "investieren" && !c.pleite) txt = "Der Bot hält " + S.coin + " als Investment ohne Hebel, weil Kaufen und Halten zuletzt am besten abgeschnitten hat. Er prüft jeden Tag neu, ob Traden besser wäre.";
   else if (stil === "beides" && !c.pleite) txt = "Hälfte investiert (ohne Hebel), Hälfte tradet. " + txt;

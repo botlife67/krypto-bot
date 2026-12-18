@@ -2,10 +2,11 @@
 Selbst-Lernen des Spielgeld-Bots
 ================================
 Einmal am Tag spielt der Bot verschiedene Einstellungen an den echten Kursen
-der letzten Tage durch ("Backtest"):
+seines Gedächtnisses durch ("Backtest") – bis zu 1 Jahr Kursgeschichte:
 
-  1. LERNPHASE: Welche Einstellung hätte in der ersten Hälfte am meisten verdient?
-  2. PRÜFPHASE: Ist diese Einstellung auch in der zweiten Hälfte besser als die
+  1. LERNPHASE: Welche Einstellung hätte in den ersten 3/4 am meisten verdient?
+     (bei weniger als 30 Tagen Gedächtnis: in der ersten Hälfte)
+  2. PRÜFPHASE: Ist diese Einstellung auch im letzten Viertel besser als die
      aktuelle? Diese Tage hat sie beim Aussuchen nicht "gesehen".
 
 Nur wenn beides stimmt, wechselt der Bot. So passt er sich dem Markt an, ohne
@@ -33,6 +34,7 @@ STILE = ["traden", "investieren", "beides"]            # zwischen diesen Stilen 
 RISIKO_GEWICHT = 0.5                                   # Bewertung = Gewinn - 0,5 x größter Rückgang
 ERFAHRUNG_NEU = 0.2                                    # Gedächtnis: neuer Lerntag zählt 20 %, das Bisherige 80 %
 ERFAHRUNG_MIN_TAGE = 3                                 # ab so vielen Lerntagen zählt die Erfahrung beim Wechsel mit
+LANGES_WISSEN_TAGE = 30                                # ab so viel Kursgeschichte: 3/4 lernen, 1/4 prüfen
 
 
 def ema_reihe(werte, n):
@@ -263,6 +265,21 @@ def lerne_stile(kerzen, zeitrahmen, p, cfg, stile, start, mitte, ende):
     return ergebnis
 
 
+def gewinnwochen(kurve, von):
+    """Zählt in der Prüfphase die Wochen mit Gewinn: (Gewinnwochen, Wochen gesamt)."""
+    gut = alle = 0
+    grenze, anfang, letzter = von + 7 * 86400, 1.0, None
+    for z, w in kurve:
+        while z > grenze:
+            if letzter is not None:
+                gut += letzter > anfang
+                alle += 1
+                anfang = letzter
+            grenze += 7 * 86400
+        letzter = w
+    return gut, alle
+
+
 def schluessel_text(t):
     return f"{t['schnell']}/{t['langsam']}/{t['einstieg']}/{t.get('stop')}"
 
@@ -274,12 +291,19 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None, erfahrung=None):
     zeiten = [x["t"] + sek for x in next(iter(kerzen.values()))[kurz][:-1]]
     aufwaermen = 3 * max(l for _, l in EMA_PAARE)
     start, ende = zeiten[min(aufwaermen, len(zeiten) // 2)], zeiten[-1]
-    mitte = start + (ende - start) // 2
+    anteil = 0.75 if ende - start >= LANGES_WISSEN_TAGE * 86400 else 0.5
+    mitte = start + int((ende - start) * anteil)
 
     def teste(s, l, e, st):
         lern = sum(backtest(k, zeitrahmen, s, l, e, start, mitte, cfg, st) for k in kerzen.values()) / len(kerzen)
-        pruef = sum(backtest(k, zeitrahmen, s, l, e, mitte, ende, cfg, st) for k in kerzen.values()) / len(kerzen)
-        return {"schnell": s, "langsam": l, "einstieg": e, "stop": st, "lern": round(lern, 5), "pruef": round(pruef, 5)}
+        pruef, gut, alle = 0.0, 0, 0
+        for k in kerzen.values():
+            kurve = []
+            pruef += backtest(k, zeitrahmen, s, l, e, mitte, ende, cfg, st, kurve)
+            g, a = gewinnwochen(kurve, mitte)
+            gut, alle = gut + g, alle + a
+        return {"schnell": s, "langsam": l, "einstieg": e, "stop": st, "lern": round(lern, 5),
+                "pruef": round(pruef / len(kerzen), 5), "wochen": [gut, alle]}
 
     stops = STOP_OPTIONEN if cfg.get("stop_loss") else [None]
     tabelle = [teste(s, l, e, st) for s, l in EMA_PAARE for e in STIMMEN_OPTIONEN for st in stops]

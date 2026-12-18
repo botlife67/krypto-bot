@@ -640,11 +640,13 @@ function zeigeLernen() {
     ") · Kursabweichung 0,05–0,15 % · Hebel-Zinsen 0,02 % je 4 Std. · Liquidation schon bei 40 % Rest plus 2 % Gebühr." : "") +
     (dd.vorher && dd.vorher.wert ? "<br>📁 Erster Test mit " + eur(dd.vorher.start_kapital) + ": " + vz(dd.vorher.wert / dd.vorher.start_kapital * 100 - 100) + zahl(dd.vorher.wert / dd.vorher.start_kapital * 100 - 100) +
       " % (nur halten: " + vz(dd.vorher.halten / dd.vorher.start_kapital * 100 - 100) + zahl(dd.vorher.halten / dd.vorher.start_kapital * 100 - 100) + " %) – im Archiv gespeichert." : "");
-  $("l_text").textContent = (l.gedaechtnis_tage ? "🧠 Gedächtnis: " + Math.round(l.gedaechtnis_tage) + " Tage Kursdaten · " + (l.lerntage || 0) + " Lerntage Erfahrung (wird jeden Tag mehr, alte Erkenntnisse zählen weiter mit). " : "") +
-    "Getestet an den letzten " + zahl(l.lern_tage + l.pruef_tage) + " Tagen: erste Hälfte zum Lernen, zweite Hälfte zum Prüfen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist. Dabei testet er auch, wie weit weg der Stop-Loss sein sollte: 1,5×, 2,5× oder 4× ATR (ATR = typische Schwankung einer 1-Stunden-Kerze).";
+  var wt = dd.wissen || {}, wn = Object.keys(wt).filter(function (n) { return dd.coins[n] && dd.coins[n].aktiv !== false; });
+  var tg = function (x) { return Math.round(x).toLocaleString("de-DE"); };
+  $("l_text").textContent = (l.gedaechtnis_tage ? "🧠 Gedächtnis: " + tg(l.gedaechtnis_tage) + " Tage Kursgeschichte" + (wn.length ? " (" + wn.map(function (n) { return n + " " + tg(wt[n]); }).join(" · ") + " Tage)" : "") + " · " + (l.lerntage || 0) + " Lerntage Erfahrung (alte Erkenntnisse zählen weiter mit). " : "") +
+    "Getestet an " + tg(l.lern_tage + l.pruef_tage) + " Tagen: die ersten " + tg(l.lern_tage) + " Tage zum Lernen, die letzten " + tg(l.pruef_tage) + " Tage zum Prüfen (diese Tage hat er beim Aussuchen nicht gesehen). „Wochen im Plus“ zählt die Prüf-Wochen aller Coins zusammen. Gewechselt wird nur, wenn die neue Einstellung auch in der Prüfphase klar besser ist. Dabei testet er auch, wie weit weg der Stop-Loss sein sollte: 1,5×, 2,5× oder 4× ATR (ATR = typische Schwankung einer 1-Stunden-Kerze).";
   $("l_tab").innerHTML = (l.tabelle || []).map(function (t) {
     var akt = t.schnell === a.schnell && t.langsam === a.langsam && t.einstieg === a.einstieg && (a.stop === undefined || t.stop === a.stop);
-    return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + '</td><td data-l="Erfahrung">' +
+    return "<tr" + (akt ? ' class="akt"' : "") + '><td data-l="Einstellung">' + einstText(t) + '</td><td data-l="Lernphase">' + prozent(t.lern) + '</td><td data-l="Prüfphase">' + prozent(t.pruef) + (t.wochen && t.wochen[1] ? '<br><span class="muted" style="font-size:11px">' + t.wochen[0] + " von " + t.wochen[1] + " Wochen im Plus</span>" : "") + '</td><td data-l="Erfahrung">' +
       (t.erfahrung !== undefined ? prozent(1 + t.erfahrung) + ' <span class="muted" style="font-size:11px">(' + t.tage + " T.)</span>" : "–") + '</td><td data-l="">' + (akt ? "✔ aktiv" : "") + "</td></tr>";
   }).join("");
   var st = l.stile, box = $("l_stile");

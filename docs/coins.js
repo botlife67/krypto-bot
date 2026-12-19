@@ -101,10 +101,12 @@
     var d = S.depot; if (!d) return null;
     var namen = Object.keys(d.coins), wert = 0, halten = 0;
     namen.forEach(function (n) {
-      var c = d.coins[n], p = S.px[n] || c.preis, sk = c.startkapital || d.start_kapital / namen.length;
+      var c = d.coins[n], p = S.px[n] || c.preis, sk = c.startkapital !== undefined ? c.startkapital : d.start_kapital / namen.length;
+      if (c.halten_basis !== undefined) sk = c.halten_basis;
       wert += coinWert(c, p);
-      halten += c.aktiv === false ? (c.halten_fix || c.cash) : sk * p / c.startpreis;
+      halten += c.aktiv === false ? (c.halten_fix !== undefined ? c.halten_fix : c.cash) : sk * p / c.startpreis;
     });
+    if (d.frei) { wert += d.frei.cash || 0; halten += d.frei.halten || 0; }
     return {wert: wert, halten: halten, plus: wert - d.start_kapital};
   };
 
@@ -230,6 +232,16 @@
     schreib(LS_G, gesendet);
     oeffneGithub();
     zeigeLeiste();
+  };
+  /* Für die Lösch-Frage des Bots (depot.js): neues Portfolio wie über "Speichern" senden */
+  window.kbPortfolio = function (liste) {
+    fertigText = "";
+    auswahl = liste.slice();
+    gesendet = {coins: liste.slice(), titel: "Portfolio: " + liste.join(", "), zeit: Date.now(), status: "offen"};
+    schreib(LS_G, gesendet);
+    oeffneGithub();
+    try { zeigeMarkt(); zeigeLeiste(); } catch (e) {}
+    return true;
   };
   $("mk_neu").onclick = function () { if (gesendet) { gesendet.zeit = Date.now(); schreib(LS_G, gesendet); oeffneGithub(); zeigeLeiste(); } };
   $("mk_ab").onclick = function () {

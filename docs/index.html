@@ -179,7 +179,7 @@ tr.neu td{animation:fu 2.5s}
     <div class="ks" id="l_text" style="margin:6px 0 10px"></div>
     <div class="ks" id="l_kosten" style="margin:0 0 12px;line-height:1.5"></div>
     <div id="l_stile" style="display:none;margin-bottom:12px"><div class="lbl" style="margin-bottom:6px">Stil pro Coin &middot; Ergebnis in der Pr&uuml;fphase</div>
-      <div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>&#9889; Traden</th><th>&#128200; Investieren</th><th>&#128256; Beides</th><th>Gew&auml;hlt</th></tr></thead><tbody id="l_stil_tab"></tbody></table></div>
+      <div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>&#9889; Traden</th><th>&#128200; Investieren</th><th>&#128256; Beides</th><th>&#128164; Abwarten</th><th>Gew&auml;hlt</th></tr></thead><tbody id="l_stil_tab"></tbody></table></div>
       <div class="ks" style="margin-top:6px">Bewertet wird Gewinn minus Risiko (halber gr&ouml;&szlig;ter R&uuml;ckgang zwischendurch). Gewechselt wird nur, wenn ein Stil in der Lernphase vorne lag und in der Pr&uuml;fphase klar besser war.</div></div>
     <div class="tw"><table class="lern"><thead><tr><th>Einstellung</th><th>Lernphase</th><th>Pr&uuml;fphase</th><th>Erfahrung</th><th></th></tr></thead><tbody id="l_tab"><tr><td colspan="5" class="muted">Lernt beim n&auml;chsten Bot-Lauf zum ersten Mal.</td></tr></tbody></table></div>
     <div class="hist" id="l_hist"></div>
@@ -474,6 +474,7 @@ function badge(c) {
   if (c.pos) return {k: c.pos.richtung === "LONG" ? "L" : "S", t: (c.pos.richtung === "LONG" ? "▲ LONG " : "▼ SHORT ") + c.pos.hebel + "x" + (c.invest ? " + 📈" : "")};
   if (c.invest) return {k: "L", t: "📈 INVESTIERT"};
   if (c.pleite) return {k: "X", t: "💀 PLEITE"};
+  if (c.stil === "abwarten") return {k: "N", t: "💤 ABWARTEN"};
   return {k: "N", t: "WARTET"};
 }
 function zeigeCoins() {
@@ -493,7 +494,7 @@ function coinWert(c, p) {
   if (c.pos) w += Math.max(0, c.pos.marge + gewinn(c.pos, p));
   return w;
 }
-var STIL = {traden: "⚡ Traden", investieren: "📈 Investieren", beides: "🔀 Beides"};
+var STIL = {traden: "⚡ Traden", investieren: "📈 Investieren", beides: "🔀 Beides", abwarten: "💤 Abwarten"};
 
 function zeigeSignal() {
   var d = S.depot; if (!d) return;
@@ -515,6 +516,7 @@ function zeigeSignal() {
   var stil = d.stil_lernen ? (c.stil || "traden") : null;
   if (stil === "investieren" && !c.pleite) txt = "Der Bot hält " + S.coin + " als Investment ohne Hebel, weil Kaufen und Halten zuletzt am besten abgeschnitten hat. Er prüft jeden Tag neu, ob Traden besser wäre.";
   else if (stil === "beides" && !c.pleite) txt = "Hälfte investiert (ohne Hebel), Hälfte tradet. " + txt;
+  else if (stil === "abwarten" && !c.pleite) txt = "Der Bot wartet bei " + S.coin + " ab: Das Geld liegt sicher, weil in seinen Tests weder Traden noch Halten Gewinn gebracht hätte. Er prüft jeden Tag neu, ob sich Handeln wieder lohnt.";
   $("sigtxt").textContent = txt;
   var sp = $("stilpill");
   if (!sp) { sp = document.createElement("div"); sp.id = "stilpill"; sp.className = "stilpill"; $("sigtxt").parentNode.insertBefore(sp, $("sigtxt")); }
@@ -652,7 +654,8 @@ function zeigeLernen() {
   var st = l.stile, box = $("l_stile");
   box.style.display = st && S.depot.stil_lernen ? "" : "none";
   if (st) $("l_stil_tab").innerHTML = Object.keys(st).filter(function (n) { return S.depot.coins[n] && S.depot.coins[n].aktiv !== false; }).map(function (n) {
-    var e = st[n], zellen = ["traden", "investieren", "beides"].map(function (s) {
+    var e = st[n], zellen = ["traden", "investieren", "beides", "abwarten"].map(function (s) {
+      if (!e.werte[s]) return '<td data-l="' + STIL[s] + '"><span class="muted">–</span></td>';
       var w = e.werte[s].pruef, proz = (w.ende - 1) * 100;
       return '<td data-l="' + STIL[s] + '"' + (e.stil === s ? ' class="wahl"' : "") + '><b class="num ' + (proz >= 0 ? "up" : "down") + '">' + vz(proz) + zahl(proz) + ' %</b><br><span class="muted" style="font-size:11px">Rückgang ' + zahl(w.dd * 100) + " %</span></td>";
     }).join("");
@@ -743,5 +746,6 @@ sekunde();
 </script>
 <script src="extra.js"></script>
 <script src="coins.js"></script>
+<script src="depot.js"></script>
 </body>
 </html>

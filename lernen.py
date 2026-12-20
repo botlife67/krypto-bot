@@ -254,13 +254,16 @@ def stil_test(alle, zeitrahmen, p, von, bis, cfg):
 
 def lerne_stile(kerzen, zeitrahmen, p, cfg, stile, start, mitte, ende):
     """Sucht für jeden Coin den passenden Stil. Gewechselt wird nur, wenn der neue Stil
-    in der Lernphase vorne lag UND in der Prüfphase klar besser war als der alte."""
+    in der Lernphase vorne lag UND in der Prüfphase klar besser war als der alte.
+    Ein Stil, der in der Prüfphase Geld verloren hätte, wird nicht genommen – dann lieber abwarten."""
     ergebnis = {}
     for name, k in kerzen.items():
         lern = stil_test(k, zeitrahmen, p, start, mitte, cfg)
         pruef = stil_test(k, zeitrahmen, p, mitte, ende, cfg)
         alt = (stile or {}).get(name, "traden")
         bester = max(STILE, key=lambda s: lern[s]["note"])
+        if "abwarten" in pruef and pruef[bester]["note"] < pruef["abwarten"]["note"]:
+            bester = "abwarten"          # hat in der Prüfphase verloren: lieber abwarten
         wechsel = bester != alt and pruef[bester]["note"] > pruef[alt]["note"] + MINDEST_VORSPRUNG
         ergebnis[name] = {"stil": bester if wechsel else alt, "vorher": alt, "wechsel": wechsel,
                           "werte": {s: {"lern": lern[s], "pruef": pruef[s]} for s in STILE}}

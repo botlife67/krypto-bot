@@ -108,6 +108,7 @@
       halten += c.aktiv === false ? (c.halten_fix !== undefined ? c.halten_fix : c.cash) : sk * p / c.startpreis;
     });
     if (d.frei) { wert += d.frei.cash || 0; halten += d.frei.halten || 0; }
+    wert += d.kasse || 0;                               // gemeinsame Kasse für alle Coins
     return {wert: wert, halten: halten, plus: wert - d.start_kapital};
   };
 

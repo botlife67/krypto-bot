@@ -32,7 +32,7 @@ from datetime import datetime, timezone, timedelta
 
 # ---------------- Einstellungen (hier darfst du rumspielen) ----------------
 START_KAPITAL = 10000.0         # virtuelle Euro insgesamt (wird auf die Coins verteilt)
-NEUSTART = "2026-12-16 ehrlich 10k"   # wird das geändert, startet das Depot neu (das Gelernte bleibt)
+NEUSTART = "2026-12-20 gemeinsame Kasse 10k"   # wird das geändert, startet das Depot neu (das Gelernte bleibt)
 COINS = {                        # Name -> Kraken-Handelspaar
     "BTC": "XBTEUR",
     "ETH": "ETHEUR",
@@ -69,6 +69,10 @@ RISIKO_PRO_TRADE = 0.02          # Einsatz so wählen, dass ein Stop-Loss höchs
 SPARQUOTE = 0.30                 # 30 % von jedem Gewinn kommen in den Spartopf und werden nie mehr riskiert
 VERLUST_BREMSE = True            # nach Verlusten kleinere Einsätze
 
+GEMEINSAME_KASSE = True          # ein Geldtopf für alle Coins – wie dein echtes Konto (neue Coins bringen kein Geld mit)
+MAX_ANTEIL = 0.60                # große Chance: bis 60 % vom Depot in einen Coin (6.000 € bei 10.000 €)
+MIN_EINSATZ = 100.0              # zum Ausprobieren: ab 100 €
+RISIKO_MIN = 0.001               # kleine Chance: ein Stop-Loss kostet höchstens 0,1 % vom Depot (= Einsatz um 100 €)
 COIN_AUSWAHL = True              # Bot sucht selbst passende Coins (Löschen nur mit deiner Erlaubnis + Code)
 MAX_COINS_BOT = 5                # so viele Coins darf der Bot höchstens selbst im Portfolio haben
 KANDIDATEN_PRUEFEN = 3           # so viele neue Coins prüft er jeden Tag mit 1 Jahr Wissen
@@ -149,28 +153,32 @@ def ema(werte, n):
     return e
 
 
-def neues_depot(preise):
+def neues_depot(preise, kasse=False):
     anteil = START_KAPITAL / len(COINS)
-    return {
+    d = {
         "start": jetzt().isoformat(),
         "start_kapital": START_KAPITAL,
-        "coins": {n: {"cash": anteil, "pos": None, "startpreis": preise[n], "startkapital": anteil, "aktiv": True,
-                       "paar": COINS[n], "name": COIN_NAMEN.get(n, n)} for n in COINS},
+        "coins": {n: {"cash": 0.0 if kasse else anteil, "pos": None, "startpreis": preise[n], "startkapital": anteil,
+                      "halten_basis": anteil, "aktiv": True, "paar": COINS[n], "name": COIN_NAMEN.get(n, n)} for n in COINS},
         "trades": [],
         "verlauf": [],
         "letzte_tagesbilanz": "",
         "neustart": NEUSTART,
     }
+    if kasse:
+        d["kasse"] = START_KAPITAL          # ein Topf für alle Coins
+    return d
 
 
 def lade_depot(preise, datei=None):
     datei = datei or DATEI
+    kasse = GEMEINSAME_KASSE and datei == DATEI
     if not os.path.exists(datei):
-        return neues_depot(preise)
+        return neues_depot(preise, kasse)
     with open(datei, encoding="utf-8") as f:
         d = json.load(f)
     if d.get("neustart") != NEUSTART:
-        d = neustart(d, preise, datei)
+        d = neustart(d, preise, datei, kasse)
     anzahl = max(1, len(d["coins"]))
     for c in d["coins"].values():
         c.setdefault("pos", None)
@@ -192,19 +200,22 @@ def lade_depot(preise, datei=None):
     return d
 
 
-def neustart(alt, preise, datei):
+def neustart(alt, preise, datei, kasse=False):
     """Neues Depot mit START_KAPITAL. Der alte Test kommt ins Archiv, das Gelernte bleibt."""
     os.makedirs(ARCHIV_ORDNER, exist_ok=True)
     name = os.path.splitext(os.path.basename(datei))[0]
     with open(os.path.join(ARCHIV_ORDNER, f"{name}_bis_{jetzt().date().isoformat()}.json"), "w", encoding="utf-8") as f:
         json.dump(alt, f, ensure_ascii=False, separators=(",", ":"))
-    d = neues_depot(preise)
+    d = neues_depot(preise, kasse)
     if alt.get("lernen"):
         d["lernen"] = alt["lernen"]
         d["lernen"]["zuletzt_ts"] = 0          # mit den ehrlichen Kosten gleich neu lernen
     for n, c in alt.get("coins", {}).items():  # gelernter Stil pro Coin bleibt
         if n in d["coins"] and c.get("stil"):
             d["coins"][n]["stil"] = c["stil"]
+    for k in ("vorschlag", "coin_auswahl", "markt", "bot_modus"):   # Coin-Auswahl, Markt-Scan und Modus bleiben
+        if alt.get(k) is not None:
+            d[k] = alt[k]
     d["vorher"] = {"start": alt.get("start"), "ende": jetzt().isoformat(), "start_kapital": alt.get("start_kapital"),
                    "wert": alt.get("wert"), "halten": alt.get("halten"), "trades": len(alt.get("trades", []))}
     print("NEUSTART:", NEUSTART, "– alter Test archiviert, Wert war", alt.get("wert"))
@@ -379,8 +390,11 @@ def archiv_laden(name, k15, ts):
     return [alle[t] for t in sorted(alle)]
 
 
-def raeume_auf(depot, trade, meldungen):
+def raeume_auf(depot, trade, meldungen, preise=None):
     """Schließt Positionen von Coins, die aus dem Portfolio entfernt wurden."""
+    kasse = "kasse" in depot
+    if kasse and preise is not None:
+        halten_neu_verteilen(depot, preise)
     for n, c in depot["coins"].items():
         if not c.pop("entfernen", False):
             continue
@@ -398,15 +412,23 @@ def raeume_auf(depot, trade, meldungen):
             erloes, erg = verkaufe_invest(c, preis)
             trade(n, "Investment verkauft", preis, erloes, erg, 1)
         c["preis"] = preis
+        if kasse:                                   # Geld geht zurück in den gemeinsamen Topf
+            depot["kasse"] += c["cash"] + c.get("gespart", 0.0)
+            meldungen.append(f"💶 {n} gelöscht – {euro(c['cash'] + c.get('gespart', 0.0))} zurück in die Kasse")
+            c.update({"cash": 0.0, "gespart": 0.0, "halten_fix": 0.0})
+            continue
         frei = depot.setdefault("frei", {"cash": 0.0, "halten": 0.0})
         frei["cash"] += c["cash"] + c.get("gespart", 0.0)          # Geld wartet auf den nächsten Coin
         frei["halten"] += c.get("halten_basis", c["startkapital"]) * preis / c["startpreis"]
         if c["cash"] + c.get("gespart", 0.0) > 1:
             meldungen.append(f"💶 {n} gelöscht – {euro(c['cash'] + c.get('gespart', 0.0))} warten auf den nächsten Coin")
         c.update({"cash": 0.0, "gespart": 0.0, "halten_fix": 0.0})
-    # Neue Coins bekommen das Geld gelöschter Coins, sonst frisches Spielgeld
+    # Neue Coins bekommen das Geld gelöschter Coins, sonst frisches Spielgeld (mit Kasse: kein neues Geld)
     for n, c in depot["coins"].items():
         if not c.pop("neu_geld", False):
+            continue
+        if kasse:
+            c["cash"] = 0.0
             continue
         frei = depot.setdefault("frei", {"cash": 0.0, "halten": 0.0})
         if frei["cash"] >= 50:
@@ -418,6 +440,45 @@ def raeume_auf(depot, trade, meldungen):
             depot["start_kapital"] += betrag
             betrag += c.get("cash", 0.0)
         c["cash"], c["startkapital"] = betrag, betrag
+
+
+def halten_neu_verteilen(depot, preise):
+    """Vergleich "nur halten" bei geänderter Coin-Liste: der Halten-Wert wird gleichmäßig auf die
+    jetzigen Coins verteilt (so, als hätte man beim Wechsel umgeschichtet). Es kommt kein Geld dazu."""
+    coins = depot["coins"]
+    aktiv = sorted(n for n, c in coins.items() if c.get("aktiv", True) and not c.get("entfernen"))
+    if aktiv == depot.get("halten_coins"):
+        return
+    gesamt = 0.0
+    for n, c in coins.items():
+        if c.get("neu_geld"):
+            continue
+        if c.get("aktiv", True) or c.get("entfernen"):
+            p = preise.get(n) or c.get("preis") or c["startpreis"]
+            gesamt += c.get("halten_basis", c["startkapital"]) * p / c["startpreis"]
+        else:
+            gesamt += c.get("halten_fix", 0.0)
+    gesamt += (depot.get("frei") or {}).get("halten", 0.0)
+    if depot.get("halten_coins") is not None and aktiv:
+        for n, c in coins.items():
+            if n in aktiv:
+                c["halten_basis"], c["startpreis"] = gesamt / len(aktiv), preise.get(n) or c.get("preis") or c["startpreis"]
+            else:
+                c["halten_fix"], c["halten_basis"] = 0.0, 0.0
+        if depot.get("frei"):
+            depot["frei"]["halten"] = 0.0
+    depot["halten_coins"] = aktiv
+
+
+def coin_chance(lern, name, stil):
+    """Wie groß ist die Chance bei diesem Coin? 0,2 = nur ausprobieren … 1,0 = große Chance.
+    Grundlage: wie gut sein Stil in den Tests mit 1 Jahr Wissen war – die schwächere von Lern- und Prüfphase zählt."""
+    try:
+        w = lern["stile"][name]["werte"][stil]
+        q = min(w["lern"]["note"], w["pruef"]["note"])
+    except (KeyError, TypeError):
+        return 0.2
+    return max(0.2, min(1.0, 0.2 + 0.8 * q / 0.25))
 
 
 def portfolio_speichern(coins, behalten=None):
@@ -435,12 +496,12 @@ def portfolio_speichern(coins, behalten=None):
 
 
 def coin_qualitaet(werte):
-    """Wie gut passt ein Coin zum Bot? Bester Stil (ohne Abwarten), Mittel aus Lern- und Prüfphase,
-    Gewinn minus halber Rückgang. Gibt (Qualität, Stil) zurück."""
+    """Wie gut passt ein Coin zum Bot? Bester Stil (ohne Abwarten), gezählt wird die SCHWÄCHERE von
+    Lern- und Prüfphase (Gewinn minus halber Rückgang) – er muss in beiden gut sein. Gibt (Qualität, Stil) zurück."""
     beste = None
     for s in ("traden", "investieren", "beides"):
         if s in werte:
-            q = (werte[s]["lern"]["note"] + werte[s]["pruef"]["note"]) / 2
+            q = min(werte[s]["lern"]["note"], werte[s]["pruef"]["note"])
             if beste is None or q > beste[0]:
                 beste = (q, s)
     return beste or (0.0, "abwarten")
@@ -545,7 +606,7 @@ def depot_werte(depot, preise):
         halten += c.get("halten_basis", c["startkapital"]) * p / c["startpreis"] if c.get("aktiv", True) \
             else c.get("halten_fix", c["cash"])
     frei = depot.get("frei") or {}
-    return wert + frei.get("cash", 0.0), halten + frei.get("halten", 0.0)
+    return wert + frei.get("cash", 0.0) + depot.get("kasse", 0.0), halten + frei.get("halten", 0.0)
 
 
 def gewinn(pos, preis):
@@ -689,6 +750,10 @@ def push(titel, text, tags="chart_with_upwards_trend"):
         print("Push fehlgeschlagen:", e)
 
 
+def chance_text(ch):
+    return "groß" if ch >= 0.7 else "mittel" if ch >= 0.4 else "klein (zum Ausprobieren)"
+
+
 def euro(x):
     nachkomma = 4 if 0 < abs(x) < 10 else 2
     s = f"{x:,.{nachkomma}f} €"
@@ -808,13 +873,27 @@ def main():
             t["ergebnis"] = round(ergebnis, 2)
         depot["trades"].append(t)
 
-    raeume_auf(depot, trade, meldungen)
+    raeume_auf(depot, trade, meldungen, preise)
 
-    for name, alle in kerzen.items():
+    kasse_modus = "kasse" in depot
+    depotwert = depot_werte(depot, preise)[0]
+    depot["hoch"] = max(depot.get("hoch", depotwert), depotwert)
+    rueck_depot = 1 - depotwert / depot["hoch"] if depot["hoch"] > 0 else 0.0
+    reihenfolge = sorted(kerzen, key=lambda n: -coin_chance(lern, n, depot["coins"][n].get("stil", "traden")))
+
+    def im_coin(c, p):                                # so viel Geld steckt gerade in diesem Coin
+        w = (c["invest"]["menge"] * p) if c.get("invest") else 0.0
+        return w + (max(0.0, c["pos"]["marge"] + gewinn(c["pos"], p)) if c["pos"] else 0.0)
+
+    for name in reihenfolge:
+        alle = kerzen[name]
         k = alle[kurz]
         c = depot["coins"][name]
         preis = preise[name]
         pos = c["pos"]
+        if kasse_modus:                                 # der Coin darf auf die gemeinsame Kasse zugreifen
+            c["cash"], depot["kasse"] = c.get("cash", 0.0) + depot["kasse"], 0.0
+        chance = coin_chance(lern, name, c.get("stil", "traden"))
 
         abstand = stop_abstand(alle, stop_faktor) if stop_faktor else None
 
@@ -870,12 +949,22 @@ def main():
             c.pop("stop_sperre", None)
             meldungen.append(f"🔄 {name}: Stil {STIL_NAMEN.get(alt_stil, alt_stil)} → {STIL_NAMEN.get(soll, soll)}"
                              + (" – Geld liegt sicher, bis sich Handeln wieder lohnt" if soll == "abwarten" else ""))
-            if soll in ("investieren", "beides") and c["cash"] > 1:
+            if soll in ("investieren", "beides") and c["cash"] > 1 and not kasse_modus:
                 anteil = c["cash"] if soll == "investieren" else c["cash"] / 2
                 betrag = kaufe_invest(c, anteil, preis, zeit)
                 trade(name, "Investiert", c["invest"]["einstieg"], betrag, None, 1)
                 meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel)")
         stil = c.get("stil", "traden") if STIL_LERNEN else "traden"
+        chance = coin_chance(lern, name, stil)
+        # Gemeinsame Kasse: investieren mit so viel Geld, wie die Chance hergibt (100 € … 60 % vom Depot)
+        if kasse_modus and stil in ("investieren", "beides") and not c.get("invest"):
+            ziel_betrag = MIN_EINSATZ * (depotwert * MAX_ANTEIL / MIN_EINSATZ) ** chance * (0.5 if stil == "beides" else 1.0)
+            betrag = min(c["cash"], max(MIN_EINSATZ, ziel_betrag), depotwert * MAX_ANTEIL - im_coin(c, preis))
+            if betrag >= MIN_EINSATZ:
+                betrag = kaufe_invest(c, betrag, preis, zeit)
+                trade(name, "Investiert", c["invest"]["einstieg"], betrag, None, 1)
+                meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel) – "
+                                 f"{round(betrag / depotwert * 100)} % vom Depot, Chance {chance_text(chance)}")
 
         # 2. Trend in jedem Chart
         trends = {}
@@ -913,22 +1002,34 @@ def main():
         einsatz = 0.0
         if not pos and ziel and ziel != c.get("stop_sperre") and c["cash"] > 1:
             einig = (auf if ziel == "LONG" else ab) / len(trends)
-            rueck = 1 - wert_jetzt / c["hoch"] if c["hoch"] > 0 else 0.0
-            einsatz = lernen.einsatz_berechnen(c["cash"], preis, abstand, einig, rueck, cfg)
+            if kasse_modus:
+                # Chance = wie gut der Coin in den Tests war x wie einig die Charts sind
+                chance = chance * (1.0 if einig >= 0.999 else 0.6)
+                risiko = RISIKO_MIN * (RISIKO_PRO_TRADE / RISIKO_MIN) ** chance      # 0,1 % … 10 % Risiko
+                einsatz = lernen.einsatz_berechnen(depotwert, preis, abstand, 1.0, rueck_depot, dict(cfg, risiko=risiko))
+                einsatz = min(max(einsatz, MIN_EINSATZ), c["cash"], depotwert * MAX_ANTEIL - im_coin(c, preis))
+                if einsatz < MIN_EINSATZ:
+                    einsatz = 0.0
+            else:
+                rueck = 1 - wert_jetzt / c["hoch"] if c["hoch"] > 0 else 0.0
+                einsatz = lernen.einsatz_berechnen(c["cash"], preis, abstand, einig, rueck, cfg)
         if einsatz >= 1:
-            guthaben = c["cash"]
+            guthaben = depotwert if kasse_modus else c["cash"]
             einsatz = eroeffnen(c, ziel, preis, zeit, abstand, einsatz)
             trade(name, ziel.capitalize() + " eröffnet", c["pos"]["einstieg"], einsatz)
             pfeil = "🟢" if ziel == "LONG" else "🔴"
             stop_text = f", Stop {euro(c['pos']['stop'])}" if c["pos"].get("stop") else ""
-            meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} ({round(einsatz / guthaben * 100)} % vom Guthaben) "
+            meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} ({round(einsatz / guthaben * 100)} % vom "
+                             f"{'Depot' if kasse_modus else 'Guthaben'}{', Chance ' + chance_text(chance) if kasse_modus else ''}) "
                              f"bei {euro(preis)}{stop_text}")
 
         for alt in ("ema_schnell", "ema_langsam"):
             c.pop(alt, None)
-        c.update({"preis": preis, "trends": trends, "stimmen": auf,
+        c.update({"preis": preis, "trends": trends, "stimmen": auf, "chance": round(chance, 2),
                   "signal": "KAUFEN" if auf > ab else "VERKAUFEN",
-                  "pleite": c["cash"] <= 1 and not c["pos"] and not c.get("invest")})
+                  "pleite": c["cash"] <= 1 and not c["pos"] and not c.get("invest") and not kasse_modus})
+        if kasse_modus:                                 # Rest zurück in die gemeinsame Kasse
+            depot["kasse"], c["cash"] = c["cash"], 0.0
 
     # Gesamtwert und Vergleich "einfach nur halten"
     buche_umsatz(depot, ts)
@@ -942,6 +1043,7 @@ def main():
                   "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg,
                   "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN,
                   "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "wissen": wissen_tage,
+                  "max_anteil": MAX_ANTEIL, "min_einsatz": MIN_EINSATZ, "risiko_min": RISIKO_MIN,
                   "gespart": round(sum(c.get("gespart", 0.0) for c in depot["coins"].values()), 2)})
 
     plus = wert - depot["start_kapital"]

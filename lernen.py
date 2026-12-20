@@ -35,6 +35,7 @@ STILE = ["traden", "investieren", "beides", "abwarten"]  # zwischen diesen Stile
 RISIKO_GEWICHT = 0.5                                   # Bewertung = Gewinn - 0,5 x größter Rückgang
 ERFAHRUNG_NEU = 0.2                                    # Gedächtnis: neuer Lerntag zählt 20 %, das Bisherige 80 %
 ERFAHRUNG_MIN_TAGE = 3                                 # ab so vielen Lerntagen zählt die Erfahrung beim Wechsel mit
+NEWS_MIN_TAGE = 30                                     # Nachrichten-Regel erst testen, wenn so viele Tage gesammelt sind
 LANGES_WISSEN_TAGE = 30                                # ab so viel Kursgeschichte: 3/4 lernen, 1/4 prüfen
 
 
@@ -111,6 +112,33 @@ def einsatz_berechnen(cash, preis, stop_abst, einig, rueckgang, cfg):
     return max(0.0, min(cash, groesse / cfg["hebel"]))
 
 
+def filter_ziel(ziel, regel, stimmung, news, tag):
+    """Zusatz-Wissen: Markt-Stimmung (Fear & Greed 0–100) und Nachrichten-Stimmung des Coins.
+    regel = {"stimmung": "kontra" | "mit", "news": "mit"}; ziel = "L"/"S" oder "LONG"/"SHORT"."""
+    if not ziel or not regel:
+        return ziel
+    r = ziel[0]
+    v = stimmung.get(tag) if stimmung and regel.get("stimmung") else None
+    if v is not None:
+        if regel["stimmung"] == "kontra" and ((r == "L" and v >= 75) or (r == "S" and v <= 25)):
+            return None          # nicht kaufen, wenn alle gierig sind / nicht shorten, wenn alle Angst haben
+        if regel["stimmung"] == "mit" and ((r == "L" and v < 50) or (r == "S" and v >= 50)):
+            return None          # nur mit der Stimmung handeln
+    n = news.get(tag) if news and regel.get("news") else None
+    if n is not None and regel["news"] == "mit" and ((r == "L" and n < 0) or (r == "S" and n > 0)):
+        return None              # nicht gegen die Nachrichten des Tages handeln
+    return ziel
+
+
+REGEL_NAMEN = {"": "keine", "stimmung:kontra": "Markt-Stimmung: nicht kaufen bei Gier, nicht shorten bei Angst",
+               "stimmung:mit": "Markt-Stimmung: nur mit der Stimmung handeln", "news:mit": "Nachrichten: nicht dagegen handeln"}
+
+
+def regel_text(regel):
+    teile = [REGEL_NAMEN.get(f"{k}:{v}", f"{k}:{v}") for k, v in sorted((regel or {}).items())]
+    return " + ".join(teile) if teile else "keine Zusatz-Regel"
+
+
 def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=None, kurve=None):
     """Spielt die Regeln des Bots für einen Coin zwischen 'von' und 'bis' durch.
     Startkapital 1.0 – zurück kommt das Endkapital (1.05 = +5 %), Spartopf eingerechnet.
@@ -129,6 +157,7 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
     slip, oeffnung, liq_geb = cfg.get("slippage", 0.0), cfg.get("oeffnung", 0.0), cfg.get("liq_gebuehr", 0.0)
     halte = cfg["haltekosten"] * sek_kurz / 3600
     cash, gespart, pos, letzter, hoch = 1.0, 0.0, None, None, 1.0
+    regel, stimmung, news = cfg.get("regel") or {}, cfg.get("stimmung_reihe"), alle.get("_news")
 
     def wert_pos(p, kurs):
         diff = kurs - p["ein"] if p["r"] == "L" else p["ein"] - kurs
@@ -177,6 +206,8 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
         auf = sum(reihen[tf][zeiger[tf]][1] for tf in reihen)
         ab = anzahl - auf
         ziel = "L" if auf >= einstieg else ("S" if ab >= einstieg and cfg["short"] else None)
+        if regel:
+            ziel = filter_ziel(ziel, regel, stimmung, news, k["t"] // 86400 * 86400)
         if sperre and ziel != sperre:
             sperre = None
         if pos and ((pos["r"] == "L" and ab >= mehrheit) or (pos["r"] == "S" and auf >= mehrheit)):
@@ -240,7 +271,8 @@ def rueckgang(kurve):
 def stil_test(alle, zeitrahmen, p, von, bis, cfg):
     """Alle drei Stile für einen Coin: Endwert, größter Rückgang und Bewertung."""
     k_t, k_i = [], []
-    t = backtest(alle, zeitrahmen, p["schnell"], p["langsam"], p["einstieg"], von, bis, cfg, p.get("stop"), k_t)
+    t = backtest(alle, zeitrahmen, p["schnell"], p["langsam"], p["einstieg"], von, bis,
+                 dict(cfg, regel=p.get("regel") or {}), p.get("stop"), k_t)
     i = invest_test(alle, zeitrahmen, von, bis, cfg, k_i)
     inv = dict(k_i)
     k_b = [(z, (w + inv[z]) / 2) for z, w in k_t if z in inv]
@@ -330,10 +362,33 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None, erfahrung=None):
             and bester["erfahrung"] < aktuell["erfahrung"]:
         wechsel = False        # war über die letzten Lerntage schlechter als die aktuelle Einstellung
     neu = bester if wechsel else aktuell
+    # Zusatz-Wissen testen: hilft die Markt-Stimmung (seit 2018) oder die Nachrichten (ab 30 Tagen)?
+    optionen = [{}]
+    if cfg.get("stimmung_reihe"):
+        optionen += [{"stimmung": "kontra"}, {"stimmung": "mit"}]
+    if cfg.get("news_tage", 0) >= NEWS_MIN_TAGE:
+        optionen += [{"news": "mit"}, {"stimmung": "kontra", "news": "mit"}]
+    alt_regel = aktiv.get("regel") or {}
+    if alt_regel not in optionen:
+        optionen.append(alt_regel)
+    regel_tab = []
+    for f in optionen:
+        c2 = dict(cfg, regel=f)
+        lr = sum(backtest(k, zeitrahmen, neu["schnell"], neu["langsam"], neu["einstieg"], start, mitte, c2, neu["stop"])
+                 for k in kerzen.values()) / len(kerzen)
+        pr = sum(backtest(k, zeitrahmen, neu["schnell"], neu["langsam"], neu["einstieg"], mitte, ende, c2, neu["stop"])
+                 for k in kerzen.values()) / len(kerzen)
+        regel_tab.append({"regel": f, "text": regel_text(f), "lern": round(lr, 5), "pruef": round(pr, 5)})
+    r_alt = next(r for r in regel_tab if r["regel"] == alt_regel)
+    r_best = max(regel_tab, key=lambda r: r["lern"])
+    regel_wechsel = r_best["regel"] != alt_regel and r_best["pruef"] > r_alt["pruef"] + MINDEST_VORSPRUNG
+    regel = r_best["regel"] if regel_wechsel else alt_regel
+    neu = dict(neu, regel=regel)
     stil_erg = lerne_stile(kerzen, zeitrahmen, neu, cfg, stile, start, mitte, ende)
     return {
-        "stile": stil_erg,
-        "aktiv": {"schnell": neu["schnell"], "langsam": neu["langsam"], "einstieg": neu["einstieg"], "stop": neu["stop"]},
+        "stile": stil_erg, "regel_tabelle": regel_tab, "regel_wechsel": regel_wechsel,
+        "aktiv": {"schnell": neu["schnell"], "langsam": neu["langsam"], "einstieg": neu["einstieg"], "stop": neu["stop"],
+                  "regel": regel},
         "wechsel": wechsel, "bester": bester, "vorher": aktuell,
         "tabelle": sorted(tabelle, key=lambda t: -t["lern"]),
         "lern_tage": round((mitte - start) / 86400, 1), "pruef_tage": round((ende - mitte) / 86400, 1),

@@ -64,10 +64,16 @@ STOP_LOSS = True                 # jede Position bekommt einen Stop-Loss, der mi
 STOP_ATR = 2.5                   # Startwert: Abstand = 2,5 x ATR (typische Schwankung einer Kerze), lernt der Bot selbst
 STOP_CHART = "1h"                # auf diesem Chart wird die ATR gemessen
 STIL_LERNEN = True               # Bot wählt pro Coin: traden, investieren (kaufen + halten) oder beides
-STIL_NAMEN = {"traden": "Traden", "investieren": "Investieren", "beides": "Beides"}
+STIL_NAMEN = {"traden": "Traden", "investieren": "Investieren", "beides": "Beides", "abwarten": "Abwarten"}
 RISIKO_PRO_TRADE = 0.02          # Einsatz so wählen, dass ein Stop-Loss höchstens 2 % vom Guthaben kostet
 SPARQUOTE = 0.30                 # 30 % von jedem Gewinn kommen in den Spartopf und werden nie mehr riskiert
 VERLUST_BREMSE = True            # nach Verlusten kleinere Einsätze
+
+COIN_AUSWAHL = True              # Bot sucht selbst passende Coins (Löschen nur mit deiner Erlaubnis + Code)
+MAX_COINS_BOT = 5                # so viele Coins darf der Bot höchstens selbst im Portfolio haben
+KANDIDATEN_PRUEFEN = 3           # so viele neue Coins prüft er jeden Tag mit 1 Jahr Wissen
+TAUSCH_VORSPRUNG = 0.10          # Tausch vorschlagen, wenn ein neuer Coin 10 Punkte besser abschneidet
+NEIN_PAUSE_TAGE = 14             # nach deinem "Nein" fragt er zu dem Coin so lange nicht mehr
 
 # --- Modus: "sparen" = vorsichtig (Werte oben) · "risiko" = hoher Einsatz für dicke Gewinne ---
 MODUS = "risiko"
@@ -88,6 +94,7 @@ if os.path.exists(PORTFOLIO):
         _p = json.load(_f)
     COINS = _p.get("coins") or COINS
     COIN_NAMEN.update(_p.get("namen", {}))
+BEHALTEN = (_p.get("behalten") or {}) if os.path.exists(PORTFOLIO) else {}   # Coins, bei denen du "Nein" gesagt hast
 
 DATEI = os.path.join(os.path.dirname(os.path.abspath(__file__)), "docs", "data.json")
 ARCHIV_ORDNER = os.path.join(os.path.dirname(DATEI), "archiv")
@@ -170,12 +177,13 @@ def lade_depot(preise, datei=None):
         c.setdefault("invest", None)
         c.setdefault("stil", "traden")
         c.setdefault("startkapital", d["start_kapital"] / anzahl)
-    for n, paar in COINS.items():          # neue Coins aus dem Portfolio bekommen frisches Spielgeld
+    d.setdefault("frei", {"cash": 0.0, "halten": 0.0})
+    for n, paar in COINS.items():          # neue Coins: Geld bekommen sie gleich in raeume_auf
         c = d["coins"].get(n)
-        if c is None:
-            c = d["coins"][n] = {"cash": KAPITAL_PRO_COIN, "pos": None, "startpreis": preise[n],
-                                 "startkapital": KAPITAL_PRO_COIN}
-            d["start_kapital"] += KAPITAL_PRO_COIN
+        if c is None or (c.get("aktiv") is False and not c.get("pos") and not c.get("invest")):
+            alt = c or {}
+            c = d["coins"][n] = {"cash": alt.get("cash", 0.0), "pos": None, "startpreis": preise[n], "startkapital": 0.0,
+                                 "neu_geld": True, "stil": alt.get("stil", "traden")}
             print("Neuer Coin im Portfolio:", n)
         c.update({"aktiv": True, "paar": paar, "name": COIN_NAMEN.get(n, n)})
     for n, c in d["coins"].items():         # entfernte Coins: Position wird im Lauf geschlossen
@@ -390,7 +398,142 @@ def raeume_auf(depot, trade, meldungen):
             erloes, erg = verkaufe_invest(c, preis)
             trade(n, "Investment verkauft", preis, erloes, erg, 1)
         c["preis"] = preis
-        c["halten_fix"] = c["startkapital"] * preis / c["startpreis"]
+        frei = depot.setdefault("frei", {"cash": 0.0, "halten": 0.0})
+        frei["cash"] += c["cash"] + c.get("gespart", 0.0)          # Geld wartet auf den nächsten Coin
+        frei["halten"] += c.get("halten_basis", c["startkapital"]) * preis / c["startpreis"]
+        if c["cash"] + c.get("gespart", 0.0) > 1:
+            meldungen.append(f"💶 {n} gelöscht – {euro(c['cash'] + c.get('gespart', 0.0))} warten auf den nächsten Coin")
+        c.update({"cash": 0.0, "gespart": 0.0, "halten_fix": 0.0})
+    # Neue Coins bekommen das Geld gelöschter Coins, sonst frisches Spielgeld
+    for n, c in depot["coins"].items():
+        if not c.pop("neu_geld", False):
+            continue
+        frei = depot.setdefault("frei", {"cash": 0.0, "halten": 0.0})
+        if frei["cash"] >= 50:
+            betrag, c["halten_basis"] = frei["cash"], frei["halten"]
+            frei.update({"cash": 0.0, "halten": 0.0})
+            meldungen.append(f"💶 {n} übernimmt {euro(betrag)} vom gelöschten Coin")
+        else:
+            betrag = KAPITAL_PRO_COIN - c.get("cash", 0.0)
+            depot["start_kapital"] += betrag
+            betrag += c.get("cash", 0.0)
+        c["cash"], c["startkapital"] = betrag, betrag
+
+
+def portfolio_speichern(coins, behalten=None):
+    """Schreibt die Coin-Liste nach portfolio.json (wird mit dem Bot-Lauf gespeichert)."""
+    daten = {}
+    if os.path.exists(PORTFOLIO):
+        with open(PORTFOLIO, encoding="utf-8") as f:
+            daten = json.load(f)
+    daten["coins"] = coins
+    daten["namen"] = {s: COIN_NAMEN.get(s, s) for s in coins}
+    if behalten is not None:
+        daten["behalten"] = behalten
+    with open(PORTFOLIO, "w", encoding="utf-8") as f:
+        json.dump(daten, f, ensure_ascii=False, indent=1)
+
+
+def coin_qualitaet(werte):
+    """Wie gut passt ein Coin zum Bot? Bester Stil (ohne Abwarten), Mittel aus Lern- und Prüfphase,
+    Gewinn minus halber Rückgang. Gibt (Qualität, Stil) zurück."""
+    beste = None
+    for s in ("traden", "investieren", "beides"):
+        if s in werte:
+            q = (werte[s]["lern"]["note"] + werte[s]["pruef"]["note"]) / 2
+            if beste is None or q > beste[0]:
+                beste = (q, s)
+    return beste or (0.0, "abwarten")
+
+
+def coin_steckbrief(werte):
+    q, stil = coin_qualitaet(werte)
+    return {"q": round(q, 4), "stil": stil, "lern": werte[stil]["lern"]["ende"], "pruef": werte[stil]["pruef"]["ende"]}
+
+
+def nein_pause(sym, heute):
+    tag = BEHALTEN.get(sym)
+    try:
+        return bool(tag) and (heute - datetime.fromisoformat(tag).date()).days < NEIN_PAUSE_TAGE
+    except ValueError:
+        return False
+
+
+def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
+    """Prüft jeden Tag die besten neuen Coins aus dem Markt-Scan mit 1 Jahr Wissen.
+    - Ist Platz und ein Coin hätte Gewinn gebracht: der Bot nimmt ihn selbst auf.
+    - Ist ein neuer Coin klar besser als dein schwächster: der Bot FRAGT, ob er tauschen darf
+      (Bestätigung mit Code in der App). Ohne dein Ja löscht er nie etwas."""
+    kurz = min(ZEITRAHMEN, key=ZEITRAHMEN.get)
+    start, mitte, ende = lern["fenster"]
+    heute = zeit.date()
+    aktive = [n for n, c in depot["coins"].items() if c.get("aktiv", True) and n in COINS]
+    stile = lern.get("stile") or {}
+    portfolio = {n: coin_steckbrief(stile[n]["werte"]) for n in aktive if n in stile}
+    liste = (depot.get("markt") or {}).get("liste") or []
+    kandidaten = [z for z in liste if not z.get("im_portfolio") and z["sym"] not in COINS and z.get("score", -99) > -99]
+    geprueft = []
+    for z in kandidaten[:KANDIDATEN_PRUEFEN]:
+        sym = z["sym"]
+        eintrag = {"sym": sym, "name": z.get("name", sym), "paar": z["paar"]}
+        try:
+            k = {tf: hole_kerzen(z["paar"], m) for tf, m in ZEITRAHMEN.items()}
+            archiv_speichern(sym, k[kurz], ts)
+            try:
+                budget -= wissen_nachladen(sym, ts, budget)
+            except Exception as e:
+                print("Wissen für", sym, "nicht geladen:", e)
+            lang = archiv_laden(sym, k[kurz], ts)
+            eintrag["tage"] = round(len(lang) * ZEITRAHMEN[kurz] / 1440)
+            if not lang or lang[0]["t"] > start + 2 * 86400:
+                eintrag["grund"] = "zu wenig Kursgeschichte"
+            else:
+                kl = lern_kerzen(k, kurz, lang)
+                w_lern = lernen.stil_test(kl, ZEITRAHMEN, aktiv, start, mitte, cfg)
+                w_pruef = lernen.stil_test(kl, ZEITRAHMEN, aktiv, mitte, ende, cfg)
+                eintrag.update(coin_steckbrief({s: {"lern": w_lern[s], "pruef": w_pruef[s]} for s in w_lern}))
+        except Exception as e:
+            eintrag["grund"] = "Prüfung fehlgeschlagen"
+            print("Kandidat", sym, "nicht geprüft:", e)
+        geprueft.append(eintrag)
+
+    gut = [e for e in geprueft if "q" in e]
+    beste = max(gut, key=lambda e: e["q"]) if gut else None
+    alt_vorschlag = depot.get("vorschlag")
+    vorschlag, entscheidung = None, "Kein neuer Coin war besser als deine jetzigen."
+    if not geprueft:
+        entscheidung = "Heute gab es keine neuen Coins zum Prüfen."
+    elif not gut:
+        entscheidung = "Konnte heute keinen neuen Coin richtig prüfen (" + \
+            ", ".join(e["sym"] + ": " + e.get("grund", "?") for e in geprueft) + ")."
+    if beste and len(aktive) < MAX_COINS_BOT and beste["q"] > 0:
+        neu = dict(COINS)
+        neu[beste["sym"]] = beste["paar"]
+        COIN_NAMEN[beste["sym"]] = beste["name"]
+        portfolio_speichern(neu)
+        entscheidung = f"{beste['sym']} aufgenommen – hätte Gewinn gebracht ({beste['stil']})."
+        meldungen.append(f"🆕 Bot nimmt {beste['sym']} ({beste['name']}) ins Portfolio – im Test "
+                         f"{(beste['pruef'] - 1) * 100:+.1f} % in den letzten {round((ende - mitte) / 86400)} Tagen")
+    elif beste and portfolio:
+        schwach = min(portfolio, key=lambda n: portfolio[n]["q"])
+        if beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG and not nein_pause(schwach, heute):
+            vid = f"{schwach}-{beste['sym']}"
+            gleich = alt_vorschlag and alt_vorschlag["id"].startswith(vid + "-")
+            vorschlag = {"id": alt_vorschlag["id"] if gleich else vid + "-" + heute.isoformat(),
+                         "coin": schwach, "coin_name": COIN_NAMEN.get(schwach, schwach), "ersatz": beste["sym"],
+                         "ersatz_name": beste["name"], "zeit": zeit.isoformat(),
+                         "coin_test": portfolio[schwach], "ersatz_test": {k: beste[k] for k in ("q", "stil", "lern", "pruef")},
+                         "lern_tage": round((mitte - start) / 86400), "pruef_tage": round((ende - mitte) / 86400),
+                         "neue_liste": [n for n in aktive if n != schwach] + [beste["sym"]]}
+            entscheidung = f"Frage an dich: {schwach} gegen {beste['sym']} tauschen?"
+            if not alt_vorschlag or alt_vorschlag["id"] != vorschlag["id"]:
+                meldungen.append(f"❓ Der Bot fragt: Darf er {schwach} löschen und dafür {beste['sym']} nehmen? "
+                                 f"Bitte in der App mit deinem Code bestätigen.")
+    depot["vorschlag"] = vorschlag
+    depot["coin_auswahl"] = {"zeit": zeit.isoformat(), "portfolio": portfolio, "kandidaten": geprueft,
+                             "entscheidung": entscheidung, "max": MAX_COINS_BOT}
+    print("Coin-Auswahl:", entscheidung)
+    return budget
 
 
 def depot_werte(depot, preise):
@@ -399,8 +542,10 @@ def depot_werte(depot, preise):
     for n, c in depot["coins"].items():
         p = preise.get(n, c.get("preis") or c["startpreis"])
         wert += wert_coin(c, p)
-        halten += c["startkapital"] * p / c["startpreis"] if c.get("aktiv", True) else c.get("halten_fix", c["cash"])
-    return wert, halten
+        halten += c.get("halten_basis", c["startkapital"]) * p / c["startpreis"] if c.get("aktiv", True) \
+            else c.get("halten_fix", c["cash"])
+    frei = depot.get("frei") or {}
+    return wert + frei.get("cash", 0.0), halten + frei.get("halten", 0.0)
 
 
 def gewinn(pos, preis):
@@ -587,7 +732,7 @@ def main():
            "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART,
            "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "slippage": 0.001, "oeffnung": MARGIN_EROEFFNUNG,
            "liq_gebuehr": LIQ_GEBUEHR, "bremse": VERLUST_BREMSE}
-    stile_neu = STIL_LERNEN and "stile" not in lern     # neue Funktion: gleich beim ersten Lauf lernen
+    stile_neu = STIL_LERNEN and ("stile" not in lern or lern.get("stil_optionen") != lernen.STILE)   # neue Stile: gleich lernen
     if depot.get("bot_modus") != MODUS:                  # Modus gewechselt: sofort mit den neuen Regeln lernen
         lern["zuletzt_ts"] = 0
         aktiv["einstieg"] = min(aktiv.get("einstieg", EINSTIEG_STIMMEN), max(lernen.STIMMEN_OPTIONEN))
@@ -606,7 +751,8 @@ def main():
                          "erfahrung": erg["erfahrung"], "lerntage": lern.get("lerntage", 0) + 1,
                          "gedaechtnis_tage": round(max(len(k[kurz]) for k in kerzen_lernen.values())
                                                    * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR,
-                         "wissen_summe": sum(wissen_tage.values())})
+                         "wissen_summe": sum(wissen_tage.values()), "stil_optionen": lernen.STILE,
+                         "fenster": erg["fenster"]})
             if mehr_wissen and lern.get("lerntage", 0) > 1:
                 meldungen.append(f"📚 Neues Wissen: {max(wissen_tage.values())} Tage Kursgeschichte – Bot hat damit neu gelernt")
             lern.setdefault("historie", []).append({"zeit": zeit.isoformat(), "wechsel": erg["wechsel"], "aktiv": aktiv,
@@ -639,6 +785,17 @@ def main():
             print("Markt-Scan fertig, Empfehlung:", depot["markt"]["empfehlung"])
         except Exception as e:
             print("Markt-Scan fehlgeschlagen:", e)
+    # 0c. Coin-Auswahl (einmal am Tag, nach dem Markt-Scan)
+    if COIN_AUSWAHL and lern.get("fenster") and lern.get("stile") and (depot.get("markt") or {}).get("liste") \
+            and (depot.get("markt") or {}).get("ts", 0) > (depot.get("coin_auswahl") or {}).get("markt_ts", 0):
+        try:
+            budget = coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget)
+            depot["coin_auswahl"]["markt_ts"] = depot["markt"]["ts"]
+        except Exception as e:
+            print("Coin-Auswahl fehlgeschlagen:", e)
+    v = depot.get("vorschlag")                      # Frage erledigt? (gelöscht oder "Nein" gesagt)
+    if v and (v["coin"] not in COINS or nein_pause(v["coin"], zeit.date())):
+        depot["vorschlag"] = None
 
     def trade(name, art, preis, betrag, ergebnis=None, hebel=None):
         t = {"zeit": zeit.isoformat(), "coin": name, "art": art, "preis": preis,
@@ -707,7 +864,8 @@ def main():
                 trade(name, "Investment verkauft", preis, erloes, erg, 1)
             c["stil"] = soll
             c.pop("stop_sperre", None)
-            meldungen.append(f"🔄 {name}: Stil {STIL_NAMEN[alt_stil]} → {STIL_NAMEN[soll]}")
+            meldungen.append(f"🔄 {name}: Stil {STIL_NAMEN.get(alt_stil, alt_stil)} → {STIL_NAMEN.get(soll, soll)}"
+                             + (" – Geld liegt sicher, bis sich Handeln wieder lohnt" if soll == "abwarten" else ""))
             if soll in ("investieren", "beides") and c["cash"] > 1:
                 anteil = c["cash"] if soll == "investieren" else c["cash"] / 2
                 betrag = kaufe_invest(c, anteil, preis, zeit)
@@ -746,8 +904,8 @@ def main():
         # Höchststand des Coins merken (für die Verlust-Bremse)
         wert_jetzt = wert_coin(c, preis)
         c["hoch"] = max(c.get("hoch", wert_jetzt), wert_jetzt)
-        if stil == "investieren":
-            ziel = None                      # reiner Investor: kein Traden
+        if stil in ("investieren", "abwarten"):
+            ziel = None                      # Investor oder Abwarten: kein Traden
         einsatz = 0.0
         if not pos and ziel and ziel != c.get("stop_sperre") and c["cash"] > 1:
             einig = (auf if ziel == "LONG" else ab) / len(trends)

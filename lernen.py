@@ -20,6 +20,7 @@ Zusätzlich entscheidet er für jeden Coin seinen STIL:
   traden       Long/Short mit Hebel und Stop-Loss
   investieren  Coin kaufen und halten, ohne Hebel
   beides       Hälfte investiert, Hälfte tradet
+  abwarten     Geld liegt sicher, kein Handel – wenn gerade nichts Gewinn bringt
 Bewertet wird Gewinn minus Risiko (halber größter Rückgang zwischendurch). So kann
 auch "beides" gewinnen, wenn es fast so viel bringt, aber ruhiger läuft.
 """
@@ -30,7 +31,7 @@ STIMMEN_OPTIONEN = [2, 3]                              # so viele Charts müssen
 MINDEST_VORSPRUNG = 0.005                              # in der Prüfphase mind. 0,5 % besser
 STOP_OPTIONEN = [1.5, 2.5, 4.0]                        # Stop-Abstand in ATR (eng, mittel, weit)
 ATR_KERZEN = 14                                        # ATR = Durchschnitt der letzten 14 Kerzen
-STILE = ["traden", "investieren", "beides"]            # zwischen diesen Stilen wählt der Bot pro Coin
+STILE = ["traden", "investieren", "beides", "abwarten"]  # zwischen diesen Stilen wählt der Bot pro Coin
 RISIKO_GEWICHT = 0.5                                   # Bewertung = Gewinn - 0,5 x größter Rückgang
 ERFAHRUNG_NEU = 0.2                                    # Gedächtnis: neuer Lerntag zählt 20 %, das Bisherige 80 %
 ERFAHRUNG_MIN_TAGE = 3                                 # ab so vielen Lerntagen zählt die Erfahrung beim Wechsel mit
@@ -247,6 +248,7 @@ def stil_test(alle, zeitrahmen, p, von, bis, cfg):
     for stil, ende, kurve in (("traden", t, k_t), ("investieren", i, k_i), ("beides", (t + i) / 2, k_b)):
         dd = rueckgang(kurve)
         out[stil] = {"ende": round(ende, 5), "dd": round(dd, 4), "note": round(ende - 1 - RISIKO_GEWICHT * dd, 5)}
+    out["abwarten"] = {"ende": 1.0, "dd": 0.0, "note": 0.0}      # Geld liegt einfach da: kein Gewinn, kein Verlust
     return out
 
 
@@ -332,5 +334,5 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None, erfahrung=None):
         "wechsel": wechsel, "bester": bester, "vorher": aktuell,
         "tabelle": sorted(tabelle, key=lambda t: -t["lern"]),
         "lern_tage": round((mitte - start) / 86400, 1), "pruef_tage": round((ende - mitte) / 86400, 1),
-        "erfahrung": erf,
+        "erfahrung": erf, "fenster": [start, mitte, ende],
     }

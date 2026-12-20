@@ -1,0 +1,12 @@
+{
+ "coins": {
+  "BTC": "XBTEUR",
+  "ETH": "ETHEUR",
+  "LINK": "LINKEUR"
+ },
+ "namen": {
+  "BTC": "Bitcoin",
+  "ETH": "Ethereum",
+  "LINK": "Chainlink"
+ }
+}

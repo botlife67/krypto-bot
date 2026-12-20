@@ -36,7 +36,7 @@
     ".kbleg span:before{content:'';display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;background:var(--f)}" +
     ".kbcoin{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--f);border-radius:12px;padding:9px 11px;margin-bottom:8px}" +
     ".kbcoin .kk{display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-bottom:4px}" +
-    ".kbcoin .kk b{font-size:16px}.kbcoin .st{font-size:12px;color:var(--muted);margin-left:6px}" +
+    ".kbcoin .kk b{font-size:16px}.kbcoin .kk>.num{white-space:nowrap}.kbcoin .st{font-size:12px;color:var(--muted);margin-left:6px}" +
     ".kbz{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:3px 0;border-top:1px dashed rgba(125,135,153,.18)}" +
     ".kbz:first-of-type{border-top:0}.kbz .r{text-align:right}.kbklein{font-size:12px;color:var(--muted);line-height:1.45}" +
     ".kbabschnitt{margin-top:12px;padding-top:10px;border-top:1px solid var(--line)}.kbabschnitt h4{margin:0 0 6px;font-size:14px}" +
@@ -122,13 +122,16 @@
       if (c.cash > 0.5) { bargeld += c.cash; z.push('<div class="kbz"><span>&#128182; Bargeld' + (c.stil === "abwarten" ? " (liegt sicher)" : " (wartet auf Einstieg)") + '</span><span class="r num">' + eur(c.cash) + "</span></div>"); }
       if ((c.gespart || 0) > 0.5) { topf += c.gespart; z.push('<div class="kbz"><span>&#128176; Spartopf</span><span class="r num">' + eur(c.gespart) + "</span></div>"); }
       if (c.pleite) z.push('<div class="kbz"><span class="down">&#128128; liquidiert – Einsatz weg</span><span></span></div>');
-      if (!z.length) z.push('<div class="kbz"><span class="muted">nichts</span><span></span></div>');
+      if (!z.length) z.push('<div class="kbz"><span class="muted">' + (d.kasse !== undefined ? "gerade kein Geld drin" + (c.stil === "abwarten" ? " – wartet ab" : " – wartet auf ein Signal") : "nichts") + '</span><span></span></div>');
       karten.push('<div class="kbcoin" style="--f:' + f + '"><div class="kk"><span><b>' + esc(n) + '</b><span class="st">' + esc(c.name || "") +
-        (d.stil_lernen && c.stil ? " · " + stilName(c.stil) : "") + '</span></span><span class="num"><b>' + eur(wert) + '</b> <span class="muted" style="font-size:12px">' +
+        (d.stil_lernen && c.stil ? " · " + stilName(c.stil) : "") + (d.kasse !== undefined && c.chance !== undefined ? " · Chance " + (c.chance >= 0.7 ? "groß" : c.chance >= 0.4 ? "mittel" : "klein") : "") + '</span></span><span class="num"><b>' + eur(wert) + '</b> <span class="muted" style="font-size:12px">' +
         (w.wert > 0 ? Math.round(wert / w.wert * 100) : 0) + " %</span></span></div>" + z.join("") + "</div>");
     });
     var frei = d.frei && d.frei.cash > 0.5 ? d.frei.cash : 0;
     if (frei) { teile.push({n: "Frei", w: frei, f: "#7d8799"}); bargeld += frei; }
+    var kasse = d.kasse !== undefined ? d.kasse : null;
+    if (kasse !== null && kasse > 0.5) { teile.push({n: "Kasse", w: kasse, f: "#7d8799"}); bargeld += kasse; }
+    teile = teile.filter(function (t) { return t.w > 0.5; });
     var summe = teile.reduce(function (a, t) { return a + t.w; }, 0) || 1;
     var plus = w.wert - d.start_kapital;
     var html = '<div class="kbsum"><div><div class="lbl">Gesamtwert</div><div class="kv num">' + eur(w.wert) + '</div><div class="kbklein">Start ' + eur(d.start_kapital) + "</div></div>" +
@@ -136,6 +139,9 @@
       '<div class="lbl">Wo das Geld steckt</div><div class="kbbar">' + teile.map(function (t) { return '<i style="background:' + t.f + ";width:" + (t.w / summe * 100).toFixed(2) + '%"></i>'; }).join("") + "</div>" +
       '<div class="kbleg">' + teile.map(function (t) { return '<span style="--f:' + t.f + '">' + esc(t.n) + " " + Math.round(t.w / summe * 100) + " %</span>"; }).join("") + "</div>" +
       '<div class="kbklein" style="margin:-4px 0 10px">Im Markt: <b>' + eur(imMarkt) + "</b> · Bargeld: <b>" + eur(bargeld) + "</b>" + (topf ? " · Spartopf: <b>" + eur(topf) + "</b>" : "") + "</div>" +
+      (kasse !== null ? '<div class="kbcoin" style="--f:#7d8799"><div class="kk"><span><b>&#128182; Kasse</b><span class="st">für alle Coins</span></span><span class="num"><b>' + eur(kasse) + '</b> <span class="muted" style="font-size:12px">' +
+        (w.wert > 0 ? Math.round(kasse / w.wert * 100) : 0) + ' %</span></span></div><div class="kbklein">Der Bot nimmt sich hier pro Trade so viel, wie die Chance hergibt: ab ' + eur(d.min_einsatz || 100) +
+        " zum Ausprobieren bis " + Math.round((d.max_anteil || 0.6) * 100) + " % vom Depot (" + eur(w.wert * (d.max_anteil || 0.6)) + ") bei einer großen Chance.</div></div>" : "") +
       karten.join("") +
       (frei ? '<div class="kbcoin" style="--f:#7d8799"><div class="kk"><span><b>Frei</b><span class="st">noch keinem Coin zugeteilt</span></span><span class="num"><b>' + eur(frei) + "</b></span></div>" +
         '<div class="kbklein">Geld von einem gelöschten Coin – bekommt der nächste neue Coin.</div></div>' : "");

@@ -14,6 +14,8 @@ Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn alle 15 Minuten):
        - alle abwärts  -> SHORT (wettet auf fallende Kurse)
      Ausstieg, sobald die Mehrheit der Charts gegen die Position zeigt
      oder der Stop-Loss getroffen wird
+  4b. Zusatz-Wissen aus dem Internet (nachrichten.py): Markt-Stimmung (Fear & Greed) und Schlagzeilen.
+     Genutzt wird es nur, wenn der Bot in seinen Tests sieht, dass es hilft.
   5. Depot in docs/data.json speichern (das liest die App)
   6. Push-Nachricht aufs iPhone (App "ntfy")
 """
@@ -28,6 +30,7 @@ import urllib.request
 
 import lernen
 import markt
+import nachrichten
 from datetime import datetime, timezone, timedelta
 
 # ---------------- Einstellungen (hier darfst du rumspielen) ----------------
@@ -105,6 +108,7 @@ ARCHIV_ORDNER = os.path.join(os.path.dirname(DATEI), "archiv")
 ARCHIV_TAGE = 365                # Gedächtnis: so viele Tage 15-Min-Kerzen nutzt das Lernen
 WISSEN_LADEN = True              # fehlende ältere Tage einmalig von Bitstamp (EUR) nachladen = Wissen aus 1 Jahr
 WISSEN_ABRUFE_PRO_LAUF = 120     # höchstens so viele Downloads pro Bot-Lauf (je ~10 Tage), Rest beim nächsten Lauf
+INTERNET_WISSEN = True           # Markt-Stimmung + Nachrichten holen und testen, ob sie beim Handeln helfen
 NTFY_TOPIC = os.environ.get("NTFY_TOPIC", "").strip()
 TESTDATEN = os.environ.get("TESTDATEN") == "1"
 
@@ -786,6 +790,22 @@ def main():
             print("Archiv-Problem bei", n, e)
             kerzen_lernen[n] = k
 
+    # Zusatz-Wissen aus dem Internet: Markt-Stimmung (seit 2018) und Nachrichten (sammelt der Bot selbst)
+    stimmung, news = None, None
+    if INTERNET_WISSEN:
+        ordner = os.path.dirname(DATEI)
+        try:
+            stimmung = nachrichten.stimmung_laden(ordner, ts, TESTDATEN)
+        except Exception as e:
+            print("Markt-Stimmung fehlgeschlagen:", e)
+        try:
+            news = nachrichten.news_laden(ordner, ts, list(kerzen), COIN_NAMEN, TESTDATEN)
+        except Exception as e:
+            print("Nachrichten fehlgeschlagen:", e)
+        if news:
+            for n in kerzen_lernen:
+                kerzen_lernen[n] = dict(kerzen_lernen[n], _news=news["tage_reihe"].get(n, {}))
+
     # 0. Selbst-Lernen (einmal am Tag): beste Einstellung an den letzten Tagen suchen
     lern = depot.setdefault("lernen", {})
     aktiv = dict(lern.get("aktiv") or {"schnell": EMA_SCHNELL, "langsam": EMA_LANGSAM, "einstieg": EINSTIEG_STIMMEN})
@@ -796,7 +816,8 @@ def main():
     cfg = {"hebel": HEBEL, "gebuehr": GEBUEHR, "haltekosten": HALTEKOSTEN_PRO_STUNDE,
            "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART,
            "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "slippage": 0.001, "oeffnung": MARGIN_EROEFFNUNG,
-           "liq_gebuehr": LIQ_GEBUEHR, "bremse": VERLUST_BREMSE}
+           "liq_gebuehr": LIQ_GEBUEHR, "bremse": VERLUST_BREMSE,
+           "stimmung_reihe": stimmung["reihe"] if stimmung else None, "news_tage": news["tage"] if news else 0}
     stile_neu = STIL_LERNEN and ("stile" not in lern or lern.get("stil_optionen") != lernen.STILE)   # neue Stile: gleich lernen
     if depot.get("bot_modus") != MODUS:                  # Modus gewechselt: sofort mit den neuen Regeln lernen
         lern["zuletzt_ts"] = 0
@@ -808,7 +829,10 @@ def main():
     mehr_wissen = sum(wissen_tage.values()) > lern.get("wissen_summe", 0) * 1.2 + 5   # viel Neues dazu: gleich lernen
     lern.setdefault("coins_gelernt", sorted(kerzen_lernen))
     neue_coins = sorted(kerzen_lernen) != lern["coins_gelernt"]                     # neuer Coin: sofort lernen
-    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen or neue_coins):
+    regel_neu = bool(stimmung) and "regel_tabelle" not in lern                     # Zusatz-Wissen neu: gleich testen
+    news_bereit = bool(news) and news["tage"] >= lernen.NEWS_MIN_TAGE and not lern.get("news_getestet")
+    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen
+                   or neue_coins or regel_neu or news_bereit):
         try:
             erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,
                                {n: c.get("stil", "traden") for n, c in depot["coins"].items()}, lern.get("erfahrung"))
@@ -819,7 +843,15 @@ def main():
                          "gedaechtnis_tage": round(max(len(k[kurz]) for k in kerzen_lernen.values())
                                                    * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR,
                          "wissen_summe": sum(wissen_tage.values()), "stil_optionen": lernen.STILE,
-                         "fenster": erg["fenster"], "coins_gelernt": sorted(kerzen_lernen)})
+                         "fenster": erg["fenster"], "coins_gelernt": sorted(kerzen_lernen),
+                         "regel_tabelle": erg.get("regel_tabelle", []), "regel_ts": ts,
+                         "news_getestet": news_bereit or lern.get("news_getestet", False)})
+            if erg.get("regel_wechsel"):
+                meldungen.append("🌍 Bot hat getestet, ob Markt-Stimmung und Nachrichten helfen – nutzt jetzt: "
+                                 + lernen.regel_text(aktiv.get("regel")))
+            elif regel_neu:
+                meldungen.append("🌍 Bot hat die Markt-Stimmung der letzten Jahre getestet – sie hätte ihm nicht "
+                                 "geholfen, darum handelt er weiter ohne")
             if neue_coins:
                 meldungen.append("🧠 Neuer Coin im Portfolio – der Bot hat ihn sofort mitgelernt, bevor er damit handelt")
             elif mehr_wissen and lern.get("lerntage", 0) > 1:
@@ -980,6 +1012,19 @@ def main():
             ziel = "SHORT"
         else:
             ziel = None
+        # Zusatz-Wissen: nur wenn der Bot in seinen Tests gesehen hat, dass es hilft
+        regel = aktiv.get("regel") or {}
+        c.pop("gebremst", None)
+        if regel and ziel:
+            tag = nachrichten.tag_von(ts)
+            n_coin = (news or {}).get("coins", {}).get(name) or {}
+            gefiltert = lernen.filter_ziel(ziel, regel, {tag: stimmung["wert"]} if stimmung else None,
+                                           {tag: n_coin["score"]} if n_coin.get("anzahl") else None, tag)
+            if not gefiltert and stil not in ("investieren", "abwarten"):
+                nur_stimmung = lernen.filter_ziel(ziel, {"stimmung": regel.get("stimmung")},
+                                                  {tag: stimmung["wert"]} if stimmung else None, None, tag)
+                c["gebremst"] = f"{ziel} gebremst durch {'Markt-Stimmung' if nur_stimmung is None else 'Nachrichten'}"
+            ziel = gefiltert
         # Nach einem Stop: erst wieder in dieselbe Richtung, wenn das Signal einmal weg war
         if c.get("stop_sperre") and ziel != c["stop_sperre"]:
             c.pop("stop_sperre")
@@ -1025,6 +1070,8 @@ def main():
 
         for alt in ("ema_schnell", "ema_langsam"):
             c.pop(alt, None)
+        if news and news["coins"].get(name):
+            c["news"] = news["coins"][name]
         c.update({"preis": preis, "trends": trends, "stimmen": auf, "chance": round(chance, 2),
                   "signal": "KAUFEN" if auf > ab else "VERKAUFEN",
                   "pleite": c["cash"] <= 1 and not c["pos"] and not c.get("invest") and not kasse_modus})
@@ -1044,6 +1091,12 @@ def main():
                   "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN,
                   "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "wissen": wissen_tage,
                   "max_anteil": MAX_ANTEIL, "min_einsatz": MIN_EINSATZ, "risiko_min": RISIKO_MIN,
+                  "regel": aktiv.get("regel") or {}, "regel_text": lernen.regel_text(aktiv.get("regel")),
+                  "stimmung": ({"wert": stimmung["wert"], "text": stimmung["text"], "ts": stimmung["ts"],
+                                "verlauf": [[t, stimmung["reihe"][t]] for t in sorted(stimmung["reihe"])[-30:]]}
+                               if stimmung else None),
+                  "news": ({"markt": news["markt"], "tage": news["tage"], "min_tage": lernen.NEWS_MIN_TAGE,
+                            "anzahl": news["anzahl"], "fehler": news["fehler"]} if news else None),
                   "gespart": round(sum(c.get("gespart", 0.0) for c in depot["coins"].values()), 2)})
 
     plus = wert - depot["start_kapital"]

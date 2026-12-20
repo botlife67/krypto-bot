@@ -1,12 +1,15 @@
 /* Zusatz zur App: Symbol-Menüs in der Kopfzeile
    💼 = Was der Bot gerade hält (live: Coins, Positionen, Bargeld, Verteilung)
-   🤖 = Fragen vom Bot (z. B. "Darf ich XRP löschen?") – Antwort nur mit deinem Code */
+   🤖 = Fragen vom Bot (z. B. "Darf ich XRP löschen?") – Antwort nur mit deinem Code
+   📰 = Markt-Stimmung + Nachrichten (und ob der Bot sie nutzt) */
 (function () {
   // SHA-256 von "kb-code:" + Code. Der Code selbst steht nirgends im Programm.
   var CODE_HASH = "307e586ce1c07edc9b25b861c7fa5daa5042c6e974ef59aaa26cf1d5dc846daa";
   var LS_ANTW = "kb_antworten", LS_SPERRE = "kb_code_sperre";
   var FARBEN = ["#3b82f6", "#f59e0b", "#00e396", "#c084fc", "#ff4d6d", "#22d3ee", "#a3e635", "#f472b6"];
   var offen = null, fehlversuche = 0, frageKey = "";
+  var NEWS = {daten: null, zeit: 0, laedt: false};
+  var SYMS = {depot: "sym_depot", frage: "sym_frage", news: "sym_news"};
 
   function lies(k, std) { try { var v = JSON.parse(localStorage.getItem(k) || "null"); return v === null ? std : v; } catch (e) { return std; } }
   function schreib(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
@@ -59,6 +62,16 @@
     ".kbblau{background:rgba(59,130,246,.2);border-color:rgba(59,130,246,.6)!important;color:var(--text)}" +
     ".kbfuss{margin-top:12px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;align-items:center}" +
     ".kbfuss button{background:none;border:0;color:var(--muted);text-decoration:underline;font-size:12px;cursor:pointer;padding:0}" +
+    ".kbgauge{position:relative;height:12px;border-radius:6px;background:linear-gradient(90deg,#ff4d6d,#f59e0b 35%,#7d8799 50%,#a3e635 65%,#00e396);margin:8px 0 4px}" +
+    ".kbgauge i{position:absolute;top:-4px;width:4px;height:20px;margin-left:-2px;border-radius:2px;background:#fff;box-shadow:0 0 0 2px rgba(0,0,0,.5)}" +
+    ".kbskala{display:flex;justify-content:space-between;font-size:11px;color:var(--muted)}" +
+    ".kbspark{display:flex;align-items:flex-end;gap:2px;height:34px;margin:8px 0 2px}.kbspark i{flex:1;border-radius:2px 2px 0 0;min-height:2px}" +
+    ".kbregel{display:flex;justify-content:space-between;gap:8px;font-size:13px;padding:6px 8px;border-radius:10px;border:1px solid var(--line);margin-top:6px}" +
+    ".kbregel.an{border-color:rgba(0,227,150,.55);background:rgba(0,227,150,.08)}" +
+    ".kbchips{display:grid;grid-template-columns:1fr 1fr;gap:6px}.kbchip.breit{grid-column:1/-1}.kbchip{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:6px 9px;font-size:13px;line-height:1.35}" +
+    ".kbnews{display:block;text-decoration:none;color:var(--text);padding:8px 2px;border-top:1px dashed rgba(125,135,153,.2);font-size:14px;line-height:1.35}" +
+    ".kbnews .kbklein{display:block;margin-top:2px}.kbtag{display:inline-block;font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:6px;padding:0 5px;margin-left:4px}" +
+    ".kbfort{height:8px;border-radius:4px;background:var(--card);border:1px solid var(--line);overflow:hidden;margin:6px 0 2px}.kbfort i{display:block;height:100%;background:var(--blue)}" +
     ".kbwackeln{animation:kbwk .35s}@keyframes kbwk{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}";
   document.head.appendChild(css);
 
@@ -73,8 +86,10 @@
     if (!rechts || $("sym_depot")) return;
     rechts.insertAdjacentHTML("afterbegin",
       '<button class="kbsym" id="sym_depot" aria-label="Was der Bot hält" title="Was der Bot hält">&#128188;</button>' +
-      '<button class="kbsym" id="sym_frage" aria-label="Fragen vom Bot" title="Fragen vom Bot">&#129302;<span class="kbbadge" id="frage_badge">1</span></button>');
+      '<button class="kbsym" id="sym_frage" aria-label="Fragen vom Bot" title="Fragen vom Bot">&#129302;<span class="kbbadge" id="frage_badge">1</span></button>' +
+      '<button class="kbsym" id="sym_news" aria-label="Markt-Stimmung und Nachrichten" title="Markt-Stimmung und Nachrichten">&#128240;</button>');
     $("sym_depot").onclick = function (e) { e.stopPropagation(); umschalten("depot"); };
+    $("sym_news").onclick = function (e) { e.stopPropagation(); umschalten("news"); };
     $("sym_frage").onclick = function (e) { e.stopPropagation(); umschalten("frage"); };
     var karte = $("k_wert") && $("k_wert").parentNode;
     if (karte) { karte.style.cursor = "pointer"; karte.title = "Antippen: was der Bot gerade hält"; karte.onclick = function () { umschalten("depot"); }; }
@@ -83,17 +98,18 @@
   function umschalten(was) { if (offen === was) zu(); else auf(was); }
   function auf(was) {
     offen = was; frageKey = "";
-    var sym = $(was === "depot" ? "sym_depot" : "sym_frage"), r = sym ? sym.getBoundingClientRect() : null;
+    var sym = $(SYMS[was]), r = sym ? sym.getBoundingClientRect() : null;
     menu.style.top = r ? Math.max(10, Math.round(r.bottom + 8)) + "px" : "";
     menu.style.maxHeight = r ? "calc(100vh - " + Math.round(r.bottom + 20) + "px)" : "";
     hinter.classList.add("an"); menu.classList.remove("an"); void menu.offsetWidth; menu.classList.add("an");
-    $("sym_depot").classList.toggle("an", was === "depot"); $("sym_frage").classList.toggle("an", was === "frage");
+    Object.keys(SYMS).forEach(function (k) { if ($(SYMS[k])) $(SYMS[k]).classList.toggle("an", k === was); });
+    if (was === "news") ladeNews(false);
     zeichne(true);
     menu.scrollTop = 0;
   }
   function zu() {
     offen = null; hinter.classList.remove("an"); menu.classList.remove("an");
-    if ($("sym_depot")) { $("sym_depot").classList.remove("an"); $("sym_frage").classList.remove("an"); }
+    Object.keys(SYMS).forEach(function (k) { if ($(SYMS[k])) $(SYMS[k]).classList.remove("an"); });
   }
   hinter.onclick = zu; $("kbm_zu").onclick = zu;
   document.addEventListener("keydown", function (e) { if (e.key === "Escape" && offen) zu(); });
@@ -287,6 +303,86 @@
     }
   }
 
+  /* ---------- 📰 Markt-Stimmung + Nachrichten ---------- */
+  function newsUrl() {
+    try { if (typeof datenUrl === "function") return datenUrl().replace("data.json", "news.json"); } catch (e) {}
+    return "news.json";
+  }
+  function ladeNews(still) {
+    if (NEWS.laedt || (still && Date.now() - NEWS.zeit < 5 * 60000)) return;
+    NEWS.laedt = true;
+    fetch(newsUrl() + "?t=" + Date.now(), {cache: "no-store"}).then(function (r) { if (!r.ok) throw 0; return r.json(); })
+      .then(function (j) { NEWS.daten = j; NEWS.zeit = Date.now(); }, function () { NEWS.zeit = Date.now(); })
+      .then(function () { NEWS.laedt = false; if (offen === "news") zeichne(true); });
+  }
+  function stimmungName(v) { return v <= 24 ? "Extreme Angst" : v <= 45 ? "Angst" : v <= 54 ? "Neutral" : v <= 74 ? "Gier" : "Extreme Gier"; }
+  function stimmungFarbe(v) { return v <= 24 ? "#ff4d6d" : v <= 45 ? "#f59e0b" : v <= 54 ? "#7d8799" : v <= 74 ? "#a3e635" : "#00e396"; }
+  function vorZeit(ts) {
+    var m = Math.max(0, Math.round((Date.now() / 1000 - ts) / 60));
+    return m < 60 ? "vor " + m + " Min." : m < 1440 ? "vor " + Math.round(m / 60) + " Std." : "vor " + Math.round(m / 1440) + " Tg.";
+  }
+  function newsLaune(z) {
+    if (!z || !z.anzahl) return '<span class="muted">&#128566; keine Nachrichten</span>';
+    var g = z.score >= 0.2 ? "&#128512; eher gut" : z.score <= -0.2 ? "&#128543; eher schlecht" : "&#128528; gemischt";
+    return "<b>" + g + '</b><span class="kbklein" style="display:block">' + z.gut + " gut · " + z.schlecht + " schlecht · " + z.anzahl + " Meldungen</span>";
+  }
+  function newsHtml() {
+    var d = (S.daten && S.daten.eigen) || S.depot;
+    if (!d) return '<div class="kbleer muted">Daten werden geladen …</div>';
+    var st = d.stimmung, html = "";
+    if (st) {
+      var v = st.wert, verlauf = st.verlauf || [];
+      var gestern = verlauf.length > 1 ? verlauf[verlauf.length - 2][1] : null, woche = verlauf.length > 7 ? verlauf[verlauf.length - 8][1] : null;
+      html += '<div class="kbcoin" style="--f:' + stimmungFarbe(v) + '"><div class="kk"><span><b>Markt-Stimmung</b><span class="st">Fear &amp; Greed Index</span></span>' +
+        '<span class="num"><b style="font-size:24px;color:' + stimmungFarbe(v) + '">' + v + '</b> <span class="muted">/ 100</span></span></div>' +
+        '<div style="font-weight:800;font-size:15px">' + stimmungName(v) + "</div>" +
+        '<div class="kbgauge"><i style="left:' + v + '%"></i></div><div class="kbskala"><span>Angst</span><span>Neutral</span><span>Gier</span></div>' +
+        '<div class="kbspark" title="letzte 30 Tage">' + verlauf.map(function (x) { return '<i style="height:' + Math.max(3, x[1]) + "%;background:" + stimmungFarbe(x[1]) + '"></i>'; }).join("") + "</div>" +
+        '<div class="kbklein">letzte 30 Tage' + (gestern !== null ? " · gestern " + gestern : "") + (woche !== null ? " · vor 7 Tagen " + woche : "") +
+        ". Misst, ob die Leute gerade Angst haben oder gierig sind (Kurse, Schwankung, Google-Suchen, Social Media).</div></div>";
+    } else {
+      html += '<div class="kbcoin" style="--f:#7d8799"><div class="kbklein">Die Markt-Stimmung kommt mit dem nächsten Bot-Lauf.</div></div>';
+    }
+    // Hilft das dem Bot?
+    var tab = (d.lernen && d.lernen.regel_tabelle) || [], regel = JSON.stringify(d.regel || {});
+    html += '<div class="kbabschnitt"><h4>&#129504; Hilft das dem Bot?</h4><div class="kbklein">Der Bot hat mit der Stimmung der letzten ' + Math.round((d.lernen && (d.lernen.lern_tage + d.lernen.pruef_tage)) || 0) +
+      " Tage nachgespielt, wie er gehandelt hätte. Er nutzt sie nur, wenn es in der Lern- <b>und</b> in der Prüfphase besser war. Die Zahlen = Ergebnis in der Prüfphase (" + Math.round((d.lernen && d.lernen.pruef_tage) || 0) + " Tage, die er vorher nicht gesehen hat).</div>";
+    if (tab.length) {
+      html += tab.map(function (r) {
+        var an = JSON.stringify(r.regel || {}) === regel;
+        return '<div class="kbregel' + (an ? " an" : "") + '"><span>' + (an ? "&#9989; " : "") + esc(r.text) + '</span><span class="r" style="white-space:nowrap">' + proz(r.pruef - 1) + "</span></div>";
+      }).join("");
+      html += '<div class="kbklein" style="margin-top:6px">Jetzt aktiv: <b>' + esc(d.regel_text || "keine Zusatz-Regel") + "</b>. Ein Ergebnis im Minus heißt: diese Handelsregeln hätten Geld verloren – darum wartet der Bot gerade meistens ab.</div>";
+    } else {
+      html += '<div class="kbklein" style="margin-top:6px">Der Test läuft beim nächsten Lernen.</div>';
+    }
+    html += "</div>";
+    // Nachrichten pro Coin
+    var n = d.news, namen = Object.keys(d.coins || {}).filter(function (k) { return d.coins[k].aktiv !== false; });
+    html += '<div class="kbabschnitt"><h4>&#128240; Nachrichten der letzten 24 Std.</h4><div class="kbchips">' +
+      '<div class="kbchip breit"><b>Krypto allgemein</b><br>' + newsLaune(n && n.markt) + "</div>" +
+      namen.map(function (k) { var c = d.coins[k]; return '<div class="kbchip"><b>' + esc(k) + "</b><br>" + newsLaune(c.news) + (c.gebremst ? '<span class="kbklein" style="display:block;color:var(--down);margin-top:3px">&#9995; ' + esc(c.gebremst) + "</span>" : "") + "</div>"; }).join("") + "</div>";
+    if (n) {
+      var tage = n.tage || 0, ziel = n.min_tage || 30;
+      html += '<div class="kbklein" style="margin-top:8px">' + (tage >= ziel ? "Genug gesammelt: der Bot testet jetzt auch, ob die Nachrichten helfen." :
+        "Der Bot sammelt die Nachrichten jeden Tag. Erst nach " + ziel + " Tagen kann er ehrlich testen, ob sie beim Handeln helfen – vorher nutzt er sie nicht.") + "</div>" +
+        '<div class="kbfort"><i style="width:' + Math.min(100, tage / ziel * 100).toFixed(1) + '%"></i></div><div class="kbklein">' + Math.min(tage, ziel).toLocaleString("de-DE", {maximumFractionDigits: 1}) + " von " + ziel + " Tagen gesammelt</div>";
+      if (n.fehler && n.fehler.length) html += '<div class="kbklein">Gerade nicht erreichbar: ' + esc(n.fehler.join(", ")) + "</div>";
+    }
+    html += "</div>";
+    // Schlagzeilen
+    var liste = (NEWS.daten && NEWS.daten.schlagzeilen) || [];
+    html += '<div class="kbabschnitt"><h4>Neueste Schlagzeilen</h4>';
+    if (!liste.length) html += '<div class="kbklein">' + (NEWS.laedt || !NEWS.zeit ? "Lade …" : "Noch keine Schlagzeilen – kommen mit dem nächsten Bot-Lauf.") + "</div>";
+    html += liste.slice(0, 30).map(function (x) {
+      var m = x.wert > 0 ? '<b class="up">&#9650;</b> ' : x.wert < 0 ? '<b class="down">&#9660;</b> ' : '<span class="muted">&#8226;</span> ';
+      return '<a class="kbnews" href="' + esc(x.link) + '" target="_blank" rel="noopener">' + m + esc(x.titel) +
+        '<span class="kbklein">' + esc(x.quelle) + " · " + vorZeit(x.ts) + (x.coins || []).map(function (c) { return '<span class="kbtag">' + esc(c) + "</span>"; }).join("") + "</span></a>";
+    }).join("");
+    html += '<div class="kbklein" style="margin-top:8px">&#9650; = eher gute, &#9660; = eher schlechte Nachricht. Die Bewertung ist einfach (über Wörter wie „steigt“, „Hack“, „Rekord“) und kann danebenliegen. Antippen öffnet den Artikel.</div></div>';
+    return html;
+  }
+
   /* ---------- Anzeigen ---------- */
   function zeichne(sofort) {
     if (!offen) return;
@@ -295,6 +391,13 @@
       var sc = menu.scrollTop;
       $("kbm_inhalt").innerHTML = depotHtml();
       menu.scrollTop = sc;
+      return;
+    }
+    if (offen === "news") {
+      $("kbm_titel").textContent = "📰 Stimmung & Nachrichten";
+      var sc2 = menu.scrollTop;
+      $("kbm_inhalt").innerHTML = newsHtml();
+      menu.scrollTop = sc2;
       return;
     }
     $("kbm_titel").textContent = "🤖 Fragen vom Bot";
@@ -316,6 +419,7 @@
   var hole = holeDepot;
   holeDepot = function () { return hole().then(function (d) { setTimeout(aktualisiere, 0); return d; }); };
   setInterval(function () { if (offen === "depot") zeichne(false); }, 1000);
+  setInterval(function () { if (offen === "news") ladeNews(true); }, 60000);
   setInterval(function () { symbole(); badge(); }, 2000);
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", aktualisiere); else aktualisiere();
 })();

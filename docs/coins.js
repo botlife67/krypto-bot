@@ -6,10 +6,11 @@
   var basisKey = null;     // aktuelles Portfolio des Bots (sortiert), um Änderungen zu erkennen
   var fertigText = "";     // kurze Erfolgsmeldung nach dem Übernehmen
   var letztePruefung = 0;
-  var LS_A = "kb_auswahl", LS_G = "kb_gesendet";
+  var LS_A = "kb_auswahl", LS_G = "kb_gesendet", LS_T = "kb_gh_schluessel";
   function lies(k) { try { return JSON.parse(localStorage.getItem(k) || "null"); } catch (e) { return null; } }
   function schreib(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
   gesendet = lies(LS_G);
+  if (gesendet && gesendet.status === "offen" && !gesendet.issue) gesendet = null;   // alter Auftrag über die GitHub-Seite, nie abgeschickt
   if (gesendet && (!gesendet.coins || Date.now() - gesendet.zeit > 6 * 3600e3)) { gesendet = null; schreib(LS_G, null); }
   var livePreise = {};
 
@@ -163,17 +164,17 @@
     var bar = $("mk_bar"), txt = $("mk_txt"), save = $("mk_save"), auf = $("mk_neu"), ab = $("mk_ab");
     if (gesendet) {
       bar.classList.add("an"); save.style.display = "none"; ab.style.display = ""; ab.textContent = "Abbrechen";
-      auf.style.display = gesendet.status === "offen" ? "" : "none"; auf.textContent = "GitHub nochmal öffnen";
+      auf.style.display = gesendet.status === "fehler" ? "" : "none"; auf.textContent = "Nochmal senden";
       var minuten = Math.floor((Date.now() - gesendet.zeit) / 6e4);
       if (gesendet.status === "geschlossen") {
         txt.textContent = (gesendet.text || "GitHub hat den Auftrag bearbeitet.") + " – Die App zeigt die neuen Coins, sobald der Bot gelaufen ist.";
         ab.textContent = "OK";
+      } else if (gesendet.status === "fehler") {
+        txt.textContent = "⚠️ " + (gesendet.fehler || "Senden hat nicht geklappt.");
       } else if (gesendet.status === "erstellt") {
-        txt.textContent = "✓ Auftrag ist bei GitHub angekommen. Der Bot übernimmt " + gesendet.coins.join(", ") + " in ein paar Minuten …";
-      } else if (minuten >= 10) {
-        txt.textContent = "Bei GitHub ist noch kein Auftrag angekommen. Hast du dort auf „Create“ getippt? Sonst öffne GitHub nochmal.";
+        txt.textContent = "✓ Beim Bot angekommen. Er übernimmt " + gesendet.coins.join(", ") + (minuten >= 10 ? " gleich …" : " in 1–2 Minuten …");
       } else {
-        txt.textContent = "Fast fertig: Auf GitHub (neuer Tab) unten auf „Create“ tippen. Danach übernimmt der Bot " + gesendet.coins.join(", ") + " automatisch.";
+        txt.textContent = "⏳ Wird an den Bot gesendet …";
       }
       return;
     }
@@ -181,7 +182,7 @@
     if (neu.length + weg.length > 0) {
       bar.classList.add("an"); ab.style.display = "";
       txt.textContent = (neu.length ? "+ " + neu.join(", ") : "") + (neu.length && weg.length ? " · " : "") + (weg.length ? "− " + weg.join(", ") : "") +
-        "  –  „Speichern“ öffnet GitHub, dort auf „Create“ tippen.";
+        (window.kbGithub && kbGithub.schluessel() ? "  –  „Speichern“ schickt es direkt an den Bot." : "  –  Zum Speichern einmal die App verbinden (🤖 oben).");
     } else if (fertigText) {
       bar.classList.add("an"); ab.style.display = ""; ab.textContent = "OK"; save.style.display = "none"; txt.textContent = fertigText;
     } else bar.classList.remove("an");
@@ -200,21 +201,78 @@
     return location.hostname.slice(-10) === ".github.io"
       ? [location.hostname.split(".")[0], location.pathname.split("/")[1] || "krypto-bot"] : ["botlife67", "krypto-bot"];
   }
-  function oeffneGithub() {
-    var t = repo(), text = "Dieses Issue wurde von deiner Krypto-Bot-App erstellt. Tippe unten auf „Create“ – der Bot übernimmt die Coins dann automatisch und schließt das Issue wieder.";
-    window.open("https://github.com/" + t[0] + "/" + t[1] + "/issues/new?title=" + encodeURIComponent(gesendet.titel) + "&body=" + encodeURIComponent(text), "_blank");
+  /* Direkt aus der App an den Bot senden: mit deinem GitHub-Schlüssel (liegt nur auf diesem Gerät) */
+  function schluessel() { return lies(LS_T) || ""; }
+  function gh(pfad, art, daten, key) {
+    var t = repo(), k = key || schluessel();
+    return fetch("https://api.github.com" + pfad.replace("{repo}", t[0] + "/" + t[1]), {
+      method: art || "GET", cache: "no-store",
+      headers: {"Accept": "application/vnd.github+json", "Authorization": "Bearer " + k, "X-GitHub-Api-Version": "2022-11-28"},
+      body: daten ? JSON.stringify(daten) : undefined});
   }
+  function fehlerText(status) {
+    if (status === 401) return "Der Schlüssel stimmt nicht oder ist abgelaufen – bitte neu verbinden (🤖 oben).";
+    if (status === 403 || status === 404) return "Der Schlüssel darf keine Aufträge anlegen. Beim Erstellen „Only select repositories → krypto-bot“ wählen – bitte neu verbinden (🤖 oben).";
+    return "Senden hat nicht geklappt (Fehler " + status + "). Internet da? Dann nochmal senden.";
+  }
+  function sendeIssue(titel, text) {
+    if (!schluessel()) return Promise.reject({text: "Bitte zuerst die App mit dem Bot verbinden (🤖 oben).", verbinden: true});
+    return gh("/repos/{repo}/issues", "POST", {title: titel, body: text || "Von deiner Krypto-Bot-App gesendet. Der Bot übernimmt es automatisch und schließt das Issue wieder."})
+      .then(function (r) { if (r.status === 201) return r.json(); throw {text: fehlerText(r.status), status: r.status}; },
+            function () { throw {text: fehlerText(0)}; });
+  }
+  /* Prüft einen neuen Schlüssel, ohne etwas anzulegen: ein leerer Auftrag wird abgelehnt (422), wenn die Rechte stimmen */
+  function pruefeSchluessel(key) {
+    var t = repo();
+    return gh("/user", "GET", null, key).then(function (r) {
+      if (r.status === 401) throw "Der Schlüssel stimmt nicht. Bitte nochmal kopieren.";
+      if (!r.ok) throw "GitHub antwortet gerade nicht (" + r.status + ").";
+      return r.json();
+    }, function () { throw "Keine Verbindung zu GitHub. Internet da?"; }).then(function (u) {
+      if (!u.login || u.login.toLowerCase() !== t[0].toLowerCase()) throw "Das ist ein Schlüssel von „" + u.login + "“ – nötig ist einer von „" + t[0] + "“.";
+      return gh("/repos/{repo}/issues", "POST", {}, key).then(function (r) {
+        if (r.status === 422) return u.login;
+        throw "Der Schlüssel darf keine Aufträge im krypto-bot anlegen. Bei „Repository access“ → „Only select repositories“ → krypto-bot wählen und bei „Issues“ „Read and write“.";
+      });
+    });
+  }
+  function oeffneGithub() {          // Name bleibt, sendet jetzt aber direkt an den Bot
+    if (!gesendet) return Promise.reject({text: "Nichts zu senden."});
+    var auftrag = gesendet;
+    auftrag.status = "offen"; delete auftrag.fehler; schreib(LS_G, auftrag); zeigeLeiste();
+    return sendeIssue(auftrag.titel).then(function (is) {
+      if (gesendet === auftrag) { auftrag.issue = is.number; auftrag.status = "erstellt"; schreib(LS_G, auftrag); zeigeLeiste(); }
+      return is;
+    }, function (e) {
+      if (gesendet === auftrag) { auftrag.status = "fehler"; auftrag.fehler = e.text; schreib(LS_G, auftrag); zeigeLeiste(); }
+      if (e.verbinden && window.kbVerbinden) window.kbVerbinden();
+      throw e;
+    });
+  }
+  window.kbGithub = {
+    schluessel: schluessel,
+    setze: function (k) { schreib(LS_T, k || null); try { zeigeLeiste(); } catch (e) {} },
+    pruefe: pruefeSchluessel,
+    sende: sendeIssue,
+    issue: function (n) { return gh("/repos/{repo}/issues/" + n).then(function (r) { return r.ok ? r.json() : null; }); },
+    vorlage: function () {
+      return "https://github.com/settings/personal-access-tokens/new?name=" + encodeURIComponent("Krypto-Bot App") +
+        "&description=" + encodeURIComponent("Damit die App Antworten und Coin-Änderungen direkt an den Bot schicken kann (nur Issues im krypto-bot).") +
+        "&target_name=" + encodeURIComponent(repo()[0]) + "&expires_in=366&issues=write";
+    }
+  };
   /* Schaut bei GitHub nach, ob der Auftrag angekommen ist (öffentliche Schnittstelle, ohne Passwort) */
   function pruefeIssue(sofort) {
     if (!gesendet || gesendet.status === "geschlossen") return;
     if (!sofort && Date.now() - letztePruefung < 45000) return;
     letztePruefung = Date.now();
     var t = repo(), api = "https://api.github.com/repos/" + t[0] + "/" + t[1];
-    fetch(api + "/issues?state=all&sort=created&direction=desc&per_page=10", {cache: "no-store"})
-      .then(function (r) { return r.ok ? r.json() : []; })
+    if (gesendet.status === "fehler" || gesendet.status === "offen" && !gesendet.issue) return;
+    (gesendet.issue ? fetch(api + "/issues/" + gesendet.issue, {cache: "no-store"}).then(function (r) { return r.ok ? r.json() : null; }).then(function (i) { return i ? [i] : []; })
+      : fetch(api + "/issues?state=all&sort=created&direction=desc&per_page=10", {cache: "no-store"}).then(function (r) { return r.ok ? r.json() : []; }))
       .then(function (liste) {
         if (!gesendet) return;
-        var is = (liste || []).filter(function (i) { return i.title === gesendet.titel && Date.parse(i.created_at) >= gesendet.zeit - 120000; })[0];
+        var is = (liste || []).filter(function (i) { return i.number === gesendet.issue || i.title === gesendet.titel && Date.parse(i.created_at) >= gesendet.zeit - 120000; })[0];
         if (!is) return;
         gesendet.issue = is.number;
         if (is.state !== "closed") { gesendet.status = "erstellt"; schreib(LS_G, gesendet); zeigeLeiste(); return; }
@@ -227,10 +285,11 @@
       }).catch(function () {});
   }
   $("mk_save").onclick = function () {
+    if (!schluessel()) { if (window.kbVerbinden) window.kbVerbinden(); return; }
     fertigText = "";
     gesendet = {coins: auswahl.slice(), titel: "Portfolio: " + auswahl.join(", "), zeit: Date.now(), status: "offen"};
     schreib(LS_G, gesendet);
-    oeffneGithub();
+    oeffneGithub().catch(function () {});
     zeigeLeiste();
   };
   /* Für die Lösch-Frage des Bots (depot.js): neues Portfolio wie über "Speichern" senden */
@@ -239,11 +298,10 @@
     auswahl = liste.slice();
     gesendet = {coins: liste.slice(), titel: "Portfolio: " + liste.join(", "), zeit: Date.now(), status: "offen"};
     schreib(LS_G, gesendet);
-    oeffneGithub();
     try { zeigeMarkt(); zeigeLeiste(); } catch (e) {}
-    return true;
+    return oeffneGithub();
   };
-  $("mk_neu").onclick = function () { if (gesendet) { gesendet.zeit = Date.now(); schreib(LS_G, gesendet); oeffneGithub(); zeigeLeiste(); } };
+  $("mk_neu").onclick = function () { if (gesendet) { gesendet.zeit = Date.now(); delete gesendet.issue; schreib(LS_G, gesendet); oeffneGithub().catch(function () {}); } };
   $("mk_ab").onclick = function () {
     var war = gesendet;
     gesendet = null; schreib(LS_G, null); fertigText = "";

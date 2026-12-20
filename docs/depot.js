@@ -52,6 +52,13 @@
     ".kbgrau{background:transparent;border-color:var(--line)!important;color:var(--muted);font-weight:600!important}" +
     ".kbfehler{min-height:18px;font-size:13px;color:var(--down);font-weight:700}.kbok{color:var(--up)}" +
     ".kbleer{text-align:center;padding:16px 6px;font-size:15px;line-height:1.5}" +
+    ".kbverb{background:var(--card);border:1px solid rgba(59,130,246,.45);border-radius:14px;padding:11px 12px;margin:4px 0 12px}" +
+    ".kbverb h4{margin:0 0 6px;font-size:15px}.kbverb ol{margin:6px 0 8px 18px;padding:0;font-size:13px;line-height:1.5}" +
+    ".kbverb input{width:100%;box-sizing:border-box;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:10px;font-size:14px;font-family:inherit;margin:6px 0}" +
+    ".kblink{display:block;text-align:center;text-decoration:none;border-radius:12px;padding:10px;font-weight:800;font-size:14px;background:rgba(59,130,246,.16);border:1px solid rgba(59,130,246,.5);color:var(--text)}" +
+    ".kbblau{background:rgba(59,130,246,.2);border-color:rgba(59,130,246,.6)!important;color:var(--text)}" +
+    ".kbfuss{margin-top:12px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:8px;align-items:center}" +
+    ".kbfuss button{background:none;border:0;color:var(--muted);text-decoration:underline;font-size:12px;cursor:pointer;padding:0}" +
     ".kbwackeln{animation:kbwk .35s}@keyframes kbwk{25%{transform:translateX(-8px)}75%{transform:translateX(8px)}}";
   document.head.appendChild(css);
 
@@ -156,42 +163,59 @@
 
   /* ---------- 🔔 Fragen vom Bot ---------- */
   function vorschlag() { var d = S.daten && S.daten.eigen; return d && d.vorschlag; }
-  function antworten() { return lies(LS_ANTW, {}); }
+  function antworten() {                    // nur Antworten, die wirklich beim Bot angekommen sind
+    var alle = lies(LS_ANTW, {}), gut = {};
+    Object.keys(alle).forEach(function (k) { if (alle[k] && alle[k].issue) gut[k] = alle[k]; });
+    return gut;
+  }
   function repo() {
     return location.hostname.slice(-10) === ".github.io"
       ? [location.hostname.split(".")[0], location.pathname.split("/")[1] || "krypto-bot"] : ["botlife67", "krypto-bot"];
   }
-  function githubIssue(titel) {
-    var t = repo(), text = "Antwort aus deiner Krypto-Bot-App. Tippe unten auf „Create“ – der Bot übernimmt es dann automatisch und schließt das Issue wieder.";
-    window.open("https://github.com/" + t[0] + "/" + t[1] + "/issues/new?title=" + encodeURIComponent(titel) + "&body=" + encodeURIComponent(text), "_blank");
+  function verbunden() { return !!(window.kbGithub && kbGithub.schluessel()); }
+  function senden(v, antwort) {             // geht direkt aus der App an den Bot – keine GitHub-Seite
+    if (!window.kbGithub) return Promise.reject({text: "App bitte neu laden."});
+    if (antwort === "ja") return window.kbPortfolio(v.neue_liste);
+    return kbGithub.sende("Portfolio: behalten " + v.coin, "Antwort aus deiner Krypto-Bot-App: " + v.coin + " behalten.");
   }
-  function senden(v, antwort) {
-    if (antwort === "ja") {
-      if (window.kbPortfolio) window.kbPortfolio(v.neue_liste); else githubIssue("Portfolio: " + v.neue_liste.join(", "));
-    } else githubIssue("Portfolio: behalten " + v.coin);
+  function verbindenHtml() {
+    return '<div class="kbverb"><h4>&#128273; App einmal mit dem Bot verbinden</h4>' +
+      '<div class="kbklein">Damit deine Antworten direkt aus der App beim Bot ankommen. Nur einmal pro Gerät, ca. 1 Minute:</div>' +
+      "<ol><li>Auf „Schlüssel erstellen“ tippen – GitHub ist schon ausgefüllt. Fragt GitHub nach einem Bestätigungs-Code, kommt der per E-Mail.</li>" +
+      "<li>Bei <b>Repository access</b> → <b>Only select repositories</b> → <b>krypto-bot</b> wählen.</li>" +
+      "<li>Ganz unten <b>Generate token</b> tippen und den Schlüssel kopieren.</li>" +
+      "<li>Hier einfügen und „Verbinden“ tippen.</li></ol>" +
+      '<a class="kblink" id="kb_vorlage" target="_blank" rel="noopener" href="' + esc(window.kbGithub ? kbGithub.vorlage() : "#") + '">&#128273; Schlüssel erstellen</a>' +
+      '<input id="kb_schluessel" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Schlüssel hier einfügen (github_pat_…)">' +
+      '<div class="kbfehler" id="kb_vstatus"></div>' +
+      '<div class="kbknoepfe" style="margin-top:2px"><button class="kbblau" id="kb_verbinden">Verbinden</button></div>' +
+      '<div class="kbklein" style="margin-top:8px">Der Schlüssel bleibt nur auf diesem Gerät, darf nur Aufträge (Issues) in deinem krypto-bot anlegen und läuft nach 1 Jahr ab.</div></div>';
+  }
+  function fussHtml() {
+    return verbunden() ? '<div class="kbfuss"><span>&#128273; App ist mit dem Bot verbunden (dieses Gerät)</span><button id="kb_trennen">Trennen</button></div>' : "";
   }
   function frageHtml() {
-    var v = vorschlag();
-    if (!v) return '<div class="kbleer">&#9989; Keine offenen Fragen.<br><span class="kbklein">Bevor der Bot einen Coin löscht, fragt er dich hier. Du antwortest mit deinem Code.</span></div>';
+    var v = vorschlag(), oben = verbunden() ? "" : verbindenHtml();
+    if (!v) return oben + '<div class="kbleer">&#9989; Keine offenen Fragen.<br><span class="kbklein">Bevor der Bot einen Coin löscht, fragt er dich hier. Du antwortest mit deinem Code.</span></div>' + fussHtml();
     var a = antworten()[v.id];
     if (a) {
       return '<div class="kbfrage">' + (a.antwort === "ja" ? "&#9989; Du hast erlaubt: " + esc(v.coin) + " raus, " + esc(v.ersatz) + " rein." : "&#9995; Du hast Nein gesagt: " + esc(v.coin) + " bleibt.") + "</div>" +
-        '<div class="kbklein">Damit der Bot es erfährt: im GitHub-Tab unten auf „Create“ tippen. Beim nächsten Bot-Lauf ist die Frage dann erledigt.</div>' +
-        '<div class="kbknoepfe"><button class="kbgrau" id="kb_nochmal">GitHub nochmal öffnen</button><button class="kbgrau" id="kb_zurueck">Antwort ändern</button></div>';
+        '<div class="kbklein" id="kb_astatus">&#10003; Deine Antwort ist beim Bot angekommen. Er setzt sie in 1–2 Minuten um – dann verschwindet die Frage hier.</div>' + fussHtml();
     }
     var d = S.daten.eigen, c = d.coins[v.coin], wert = c ? coinWert(c, S.px[v.coin] || c.preis) : 0;
     var karte = function (titel, sym, t) {
       return '<div><div class="lbl">' + titel + '</div><b class="kn">' + esc(sym) + "</b> " + esc(stilName(t.stil)) +
         '<br><span class="muted">Lernphase (' + v.lern_tage + " T.)</span> " + proz(t.lern - 1) + '<br><span class="muted">Prüfphase (' + v.pruef_tage + " T.)</span> " + proz(t.pruef - 1) + "</div>";
     };
-    return '<div class="kbfrage">&#129302; Darf ich <b>' + esc(v.coin) + "</b> (" + esc(v.coin_name || "") + ") aus deinem Portfolio löschen?</div>" +
+    return oben + '<div class="kbfrage">&#129302; Darf ich <b>' + esc(v.coin) + "</b> (" + esc(v.coin_name || "") + ") aus deinem Portfolio löschen?</div>" +
       "<div>Stattdessen möchte ich <b>" + esc(v.ersatz) + "</b> (" + esc(v.ersatz_name || "") + ") nehmen – er hat in meinen Tests klar besser abgeschnitten:</div>" +
       '<div class="kbvgl">' + karte("raus", v.coin, v.coin_test) + karte("rein", v.ersatz, v.ersatz_test) + "</div>" +
       '<div class="kbklein">Bei Ja verkauft der Bot alles von ' + esc(v.coin) + " (gerade " + eur(wert) + ") und " + esc(v.ersatz) + " bekommt das Geld. Bei Nein bleibt alles, und ich frage 14 Tage lang nicht nochmal.</div>" +
+      (oben ? '<div class="kbklein" style="margin-top:10px">&#11014;&#65039; Zum Antworten bitte zuerst oben die App verbinden.</div>' :
       '<div class="kbcode"><input id="kb_code" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="Dein Code" aria-label="Code"></div>' +
       '<div class="kbfehler" id="kb_fehler"></div>' +
       '<div class="kbknoepfe"><button class="kbja" id="kb_ja">&#9989; Ja, löschen</button><button class="kbnein" id="kb_nein">&#9995; Nein, behalten</button></div>' +
-      '<div class="kbklein" style="margin-top:8px">Ohne dein Ja löscht der Bot nie etwas. Danach öffnet sich einmal GitHub – dort unten auf „Create“ tippen.</div>';
+      '<div class="kbklein" style="margin-top:8px">Ohne dein Ja löscht der Bot nie etwas. Deine Antwort geht direkt aus der App an den Bot.</div>') + fussHtml();
   }
   function sperreRest() { var s = lies(LS_SPERRE, 0); return Math.max(0, Math.ceil((s - Date.now()) / 1000)); }
   function pruefeCode(code) {
@@ -216,22 +240,44 @@
         return;
       }
       fehlversuche = 0;
-      var alle = antworten(); alle[v.id] = {antwort: antwort, zeit: Date.now()}; schreib(LS_ANTW, alle);
-      try { senden(v, antwort); } catch (e) {}
-      frageKey = ""; zeichne(true); badge();
+      fehler.className = "kbfehler kbok"; fehler.textContent = "⏳ Wird an den Bot gesendet …";
+      $("kb_ja").disabled = $("kb_nein").disabled = true;
+      senden(v, antwort).then(function (is) {
+        var alle = antworten(); alle[v.id] = {antwort: antwort, zeit: Date.now(), issue: is && is.number}; schreib(LS_ANTW, alle);
+        frageKey = ""; zeichne(true); badge();
+      }, function (e) {
+        if ($("kb_ja")) $("kb_ja").disabled = $("kb_nein").disabled = false;
+        fehler.className = "kbfehler"; fehler.textContent = (e && e.text) || "Senden hat nicht geklappt – bitte nochmal.";
+        if (e && e.verbinden) { frageKey = ""; zeichne(true); }
+      });
     }, function () { fehler.textContent = "Code-Prüfung geht hier nicht – bitte die App über den Link im Browser öffnen."; });
   }
   function frageKnoepfe() {
     var v = vorschlag();
+    if ($("kb_verbinden")) {
+      $("kb_verbinden").onclick = function () {
+        var feld = $("kb_schluessel"), st = $("kb_vstatus"), k = feld.value.trim();
+        st.className = "kbfehler";
+        if (!/^(github_pat_|ghp_)[A-Za-z0-9_]{20,}$/.test(k)) { st.textContent = "Das sieht nicht wie ein GitHub-Schlüssel aus – er fängt mit github_pat_ an."; return; }
+        st.className = "kbfehler kbok"; st.textContent = "⏳ Wird geprüft …"; $("kb_verbinden").disabled = true;
+        kbGithub.pruefe(k).then(function () {
+          kbGithub.setze(k); feld.value = ""; frageKey = ""; zeichne(true); badge();
+        }, function (msg) {
+          $("kb_verbinden").disabled = false; st.className = "kbfehler"; st.textContent = String(msg || "Hat nicht geklappt.");
+        });
+      };
+    }
+    if ($("kb_trennen")) $("kb_trennen").onclick = function () { kbGithub.setze(null); frageKey = ""; zeichne(true); };
     if ($("kb_ja")) {
       $("kb_ja").onclick = function () { antworte("ja"); };
       $("kb_nein").onclick = function () { antworte("nein"); };
       $("kb_code").onkeydown = function (e) { if (e.key === "Enter") e.preventDefault(); };
     }
-    if ($("kb_nochmal")) {
+    if ($("kb_astatus") && v && window.kbGithub) {
       var a = antworten()[v.id];
-      $("kb_nochmal").onclick = function () { senden(v, a.antwort); };
-      $("kb_zurueck").onclick = function () { var alle = antworten(); delete alle[v.id]; schreib(LS_ANTW, alle); frageKey = ""; zeichne(true); badge(); };
+      kbGithub.issue(a.issue).then(function (i) {
+        if (i && i.state === "closed" && $("kb_astatus")) $("kb_astatus").innerHTML = "&#9989; Erledigt – GitHub hat deine Antwort an den Bot übergeben. Beim nächsten Bot-Lauf ist die Frage weg.";
+      }).catch(function () {});
     }
   }
 
@@ -246,7 +292,7 @@
       return;
     }
     $("kbm_titel").textContent = "🤖 Fragen vom Bot";
-    var v = vorschlag(), key = v ? v.id + "|" + (antworten()[v.id] ? antworten()[v.id].antwort : "") : "leer";
+    var v = vorschlag(), key = (v ? v.id + "|" + (antworten()[v.id] ? antworten()[v.id].antwort : "") : "leer") + "|" + verbunden();
     if (!sofort && key === frageKey) return;          // nicht neu zeichnen, während du den Code tippst
     frageKey = key;
     $("kbm_inhalt").innerHTML = frageHtml();
@@ -259,6 +305,7 @@
     b.title = offenFrage ? "Der Bot hat eine Frage an dich" : "Fragen vom Bot";
   }
   function aktualisiere() { symbole(); badge(); zeichne(false); }
+  window.kbVerbinden = function () { symbole(); auf("frage"); };
 
   var hole = holeDepot;
   holeDepot = function () { return hole().then(function (d) { setTimeout(aktualisiere, 0); return d; }); };

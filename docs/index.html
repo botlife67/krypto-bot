@@ -542,7 +542,8 @@ function zeigeSignal() {
       '<div class="row"><span class="muted">Investment jetzt</span><b class="num" id="pos_inv">-</b></div>';
   }
   if (!pos) {
-    zeilen += '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
+    zeilen += d.kasse !== undefined ? '<div class="row"><span class="muted">&#128182; Kasse (für alle Coins)</span><b class="num">' + eur(d.kasse) + '</b></div>'
+      : '<div class="row"><span class="muted">Guthaben</span><b class="num">' + eur(c.cash) + '</b></div>';
     if (c.invest) zeilen += '<div class="row"><span class="muted">Wert jetzt</span><b class="num" id="pos_wert">-</b></div>';
   } else if (d.sparquote) {
     zeilen += '<div class="row"><span class="muted">Nicht eingesetzt</span><span class="num">' + eur(c.cash) + '</span></div>';
@@ -745,7 +746,7 @@ setInterval(zeigeEquity, 15000);
 sekunde();
 </script>
 <script src="extra.js"></script>
-<script src="coins.js?v=20261220"></script>
-<script src="depot.js?v=20261220"></script>
+<script src="coins.js?v=20261220b"></script>
+<script src="depot.js?v=20261220b"></script>
 </body>
 </html>

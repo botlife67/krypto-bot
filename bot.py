@@ -183,7 +183,7 @@ def lade_depot(preise, datei=None):
         if c is None or (c.get("aktiv") is False and not c.get("pos") and not c.get("invest")):
             alt = c or {}
             c = d["coins"][n] = {"cash": alt.get("cash", 0.0), "pos": None, "startpreis": preise[n], "startkapital": 0.0,
-                                 "neu_geld": True, "stil": alt.get("stil", "traden")}
+                                 "neu_geld": True, "stil": "abwarten"}   # erst handeln, wenn gelernt
             print("Neuer Coin im Portfolio:", n)
         c.update({"aktiv": True, "paar": paar, "name": COIN_NAMEN.get(n, n)})
     for n, c in d["coins"].items():         # entfernte Coins: Position wird im Lauf geschlossen
@@ -741,7 +741,9 @@ def main():
         depot["bot_modus"] = MODUS
     wissen_tage = {n: round(len(k[kurz]) * ZEITRAHMEN[kurz] / 1440) for n, k in kerzen_lernen.items()}
     mehr_wissen = sum(wissen_tage.values()) > lern.get("wissen_summe", 0) * 1.2 + 5   # viel Neues dazu: gleich lernen
-    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen):
+    lern.setdefault("coins_gelernt", sorted(kerzen_lernen))
+    neue_coins = sorted(kerzen_lernen) != lern["coins_gelernt"]                     # neuer Coin: sofort lernen
+    if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen or neue_coins):
         try:
             erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,
                                {n: c.get("stil", "traden") for n, c in depot["coins"].items()}, lern.get("erfahrung"))
@@ -752,8 +754,10 @@ def main():
                          "gedaechtnis_tage": round(max(len(k[kurz]) for k in kerzen_lernen.values())
                                                    * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR,
                          "wissen_summe": sum(wissen_tage.values()), "stil_optionen": lernen.STILE,
-                         "fenster": erg["fenster"]})
-            if mehr_wissen and lern.get("lerntage", 0) > 1:
+                         "fenster": erg["fenster"], "coins_gelernt": sorted(kerzen_lernen)})
+            if neue_coins:
+                meldungen.append("🧠 Neuer Coin im Portfolio – der Bot hat ihn sofort mitgelernt, bevor er damit handelt")
+            elif mehr_wissen and lern.get("lerntage", 0) > 1:
                 meldungen.append(f"📚 Neues Wissen: {max(wissen_tage.values())} Tage Kursgeschichte – Bot hat damit neu gelernt")
             lern.setdefault("historie", []).append({"zeit": zeit.isoformat(), "wechsel": erg["wechsel"], "aktiv": aktiv,
                                                     "vorher": erg["vorher"], "bester": erg["bester"]})

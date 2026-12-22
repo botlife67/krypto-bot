@@ -3,12 +3,14 @@
   "ETH": "ETHEUR",
   "LINK": "LINKEUR",
   "HYPE": "HYPEEUR",
-  "ALGO": "ALGOEUR"
+  "ALGO": "ALGOEUR",
+  "ONDO": "ONDOEUR"
  },
  "namen": {
   "ETH": "Ethereum",
   "LINK": "Chainlink",
   "HYPE": "Hyperliquid",
-  "ALGO": "ALGO"
+  "ALGO": "ALGO",
+  "ONDO": "Ondo"
  }
 }

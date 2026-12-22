@@ -516,6 +516,7 @@ function zeigeSignal() {
   var stil = d.stil_lernen ? (c.stil || "traden") : null;
   if (stil === "investieren" && !c.pleite) txt = "Der Bot hält " + S.coin + " als Investment ohne Hebel, weil Kaufen und Halten zuletzt am besten abgeschnitten hat. Er prüft jeden Tag neu, ob Traden besser wäre.";
   else if (stil === "beides" && !c.pleite) txt = "Hälfte investiert (ohne Hebel), Hälfte tradet. " + txt;
+  if (c.probe && stil !== "abwarten" && !c.pleite) txt = "🧪 Probier-Modus: In den Tests hätte " + S.coin + " zuletzt Geld verloren. Der Bot handelt trotzdem, aber nur mit 100 €, um echte Erfahrung zu sammeln. Sobald ein Stil in den Tests gewinnt, setzt er wieder größere Beträge. " + txt;
   else if (stil === "abwarten" && !c.pleite) txt = "Der Bot wartet bei " + S.coin + " ab: Das Geld liegt sicher, weil in seinen Tests weder Traden noch Halten Gewinn gebracht hätte. Er prüft jeden Tag neu, ob sich Handeln wieder lohnt.";
   $("sigtxt").textContent = txt;
   var sp = $("stilpill");
@@ -747,6 +748,6 @@ sekunde();
 </script>
 <script src="extra.js"></script>
 <script src="coins.js?v=20261220b"></script>
-<script src="depot.js?v=20261221a"></script>
+<script src="depot.js?v=20261222a"></script>
 </body>
 </html>

@@ -75,6 +75,9 @@ VERLUST_BREMSE = True            # nach Verlusten kleinere Einsätze
 GEMEINSAME_KASSE = True          # ein Geldtopf für alle Coins – wie dein echtes Konto (neue Coins bringen kein Geld mit)
 MAX_ANTEIL = 0.60                # große Chance: bis 60 % vom Depot in einen Coin (6.000 € bei 10.000 €)
 MIN_EINSATZ = 100.0              # zum Ausprobieren: ab 100 €
+PROBE_MODUS = True               # Tests noch im Minus? Dann trotzdem handeln – aber nur mit 100 € pro Coin (Erfahrung sammeln)
+PROBE_BIS = "2026-12-25T19:45:00+00:00"   # 3 Tage, danach schaltet er sich von selbst ab (25.12., 20:45 Uhr)
+SELBST_ENTSCHEIDEN = True        # Bot tauscht Coins selbst aus, ohne zu fragen
 RISIKO_MIN = 0.001               # kleine Chance: ein Stop-Loss kostet höchstens 0,1 % vom Depot (= Einsatz um 100 €)
 COIN_AUSWAHL = True              # Bot sucht selbst passende Coins (Löschen nur mit deiner Erlaubnis + Code)
 MAX_COINS_BOT = 5                # so viele Coins darf der Bot höchstens selbst im Portfolio haben
@@ -527,8 +530,8 @@ def nein_pause(sym, heute):
 def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
     """Prüft jeden Tag die besten neuen Coins aus dem Markt-Scan mit 1 Jahr Wissen.
     - Ist Platz und ein Coin hätte Gewinn gebracht: der Bot nimmt ihn selbst auf.
-    - Ist ein neuer Coin klar besser als dein schwächster: der Bot FRAGT, ob er tauschen darf
-      (Bestätigung mit Code in der App). Ohne dein Ja löscht er nie etwas."""
+    - Ist ein neuer Coin klar besser als dein schwächster: mit SELBST_ENTSCHEIDEN tauscht der Bot selbst
+      (höchstens 1x am Tag), sonst FRAGT er (Bestätigung mit Code in der App)."""
     kurz = min(ZEITRAHMEN, key=ZEITRAHMEN.get)
     start, mitte, ende = lern["fenster"]
     heute = zeit.date()
@@ -581,7 +584,20 @@ def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
                          f"{(beste['pruef'] - 1) * 100:+.1f} % in den letzten {round((ende - mitte) / 86400)} Tagen")
     elif beste and portfolio:
         schwach = min(portfolio, key=lambda n: portfolio[n]["q"])
-        if beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG and not nein_pause(schwach, heute):
+        letzter = (depot.get("coin_auswahl") or {}).get("letzter_tausch", 0)
+        if SELBST_ENTSCHEIDEN and beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG and ts - letzter < 86400:
+            entscheidung = f"{beste['sym']} wäre besser als {schwach} – getauscht wird höchstens 1x am Tag."
+        elif SELBST_ENTSCHEIDEN and beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG:
+            neu = {n: p for n, p in COINS.items() if n != schwach}
+            neu[beste["sym"]] = beste["paar"]
+            COIN_NAMEN[beste["sym"]] = beste["name"]
+            portfolio_speichern(neu)
+            depot["letzter_tausch"] = ts
+            entscheidung = f"Selbst entschieden: {schwach} raus, {beste['sym']} rein."
+            meldungen.append(f"🔁 Bot tauscht selbst: {schwach} raus, {beste['sym']} ({beste['name']}) rein – im Test "
+                             f"{(portfolio[schwach]['pruef'] - 1) * 100:+.1f} % gegen {(beste['pruef'] - 1) * 100:+.1f} % "
+                             f"in den letzten {round((ende - mitte) / 86400)} Tagen")
+        elif beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG and not nein_pause(schwach, heute):
             vid = f"{schwach}-{beste['sym']}"
             gleich = alt_vorschlag and alt_vorschlag["id"].startswith(vid + "-")
             vorschlag = {"id": alt_vorschlag["id"] if gleich else vid + "-" + heute.isoformat(),
@@ -596,7 +612,9 @@ def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
                                  f"Bitte in der App mit deinem Code bestätigen.")
     depot["vorschlag"] = vorschlag
     depot["coin_auswahl"] = {"zeit": zeit.isoformat(), "portfolio": portfolio, "kandidaten": geprueft,
-                             "entscheidung": entscheidung, "max": MAX_COINS_BOT}
+                             "entscheidung": entscheidung, "max": MAX_COINS_BOT, "selbst": SELBST_ENTSCHEIDEN,
+                             "letzter_tausch": depot.pop("letzter_tausch", None) or
+                             (depot.get("coin_auswahl") or {}).get("letzter_tausch", 0)}
     print("Coin-Auswahl:", entscheidung)
     return budget
 
@@ -767,6 +785,7 @@ def euro(x):
 def main():
     zeit = jetzt()
     ts = int(zeit.timestamp())
+    probe_aktiv = PROBE_MODUS and ts < int(datetime.fromisoformat(PROBE_BIS).timestamp())   # endet von selbst
     kerzen = {n: {tf: hole_kerzen(p, m) for tf, m in ZEITRAHMEN.items()} for n, p in COINS.items()}
     kurz = min(ZEITRAHMEN, key=ZEITRAHMEN.get)        # kleinster Chart für Kurs + Liquidation
     preise = {n: k[kurz][-1]["c"] for n, k in kerzen.items()}
@@ -817,7 +836,8 @@ def main():
            "restmarge": RESTMARGE, "short": SHORT_ERLAUBT, "stop_loss": STOP_LOSS, "stop_chart": STOP_CHART,
            "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "slippage": 0.001, "oeffnung": MARGIN_EROEFFNUNG,
            "liq_gebuehr": LIQ_GEBUEHR, "bremse": VERLUST_BREMSE,
-           "stimmung_reihe": stimmung["reihe"] if stimmung else None, "news_tage": news["tage"] if news else 0}
+           "stimmung_reihe": stimmung["reihe"] if stimmung else None, "news_tage": news["tage"] if news else 0,
+           "probe": probe_aktiv}
     stile_neu = STIL_LERNEN and ("stile" not in lern or lern.get("stil_optionen") != lernen.STILE)   # neue Stile: gleich lernen
     if depot.get("bot_modus") != MODUS:                  # Modus gewechselt: sofort mit den neuen Regeln lernen
         lern["zuletzt_ts"] = 0
@@ -831,8 +851,9 @@ def main():
     neue_coins = sorted(kerzen_lernen) != lern["coins_gelernt"]                     # neuer Coin: sofort lernen
     regel_neu = bool(stimmung) and "regel_tabelle" not in lern                     # Zusatz-Wissen neu: gleich testen
     news_bereit = bool(news) and news["tage"] >= lernen.NEWS_MIN_TAGE and not lern.get("news_getestet")
+    probe_neu = lern.get("probe_an", False) != probe_aktiv                          # Probier-Modus an/aus: neu lernen
     if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen
-                   or neue_coins or regel_neu or news_bereit):
+                   or neue_coins or regel_neu or news_bereit or probe_neu):
         try:
             erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,
                                {n: c.get("stil", "traden") for n, c in depot["coins"].items()}, lern.get("erfahrung"))
@@ -845,7 +866,12 @@ def main():
                          "wissen_summe": sum(wissen_tage.values()), "stil_optionen": lernen.STILE,
                          "fenster": erg["fenster"], "coins_gelernt": sorted(kerzen_lernen),
                          "regel_tabelle": erg.get("regel_tabelle", []), "regel_ts": ts,
-                         "news_getestet": news_bereit or lern.get("news_getestet", False)})
+                         "news_getestet": news_bereit or lern.get("news_getestet", False), "probe_an": probe_aktiv})
+            if probe_neu and probe_aktiv:
+                meldungen.append("🧪 Probier-Modus an (bis 25.12., 20:45 Uhr): Wo die Tests noch im Minus sind, handelt "
+                                 "der Bot trotzdem – aber nur mit 100 € pro Coin, um echte Erfahrung zu sammeln")
+            elif probe_neu:
+                meldungen.append("🧪 Probier-Modus vorbei – der Bot handelt wieder nur, wo seine Tests Gewinn zeigen")
             if erg.get("regel_wechsel"):
                 meldungen.append("🌍 Bot hat getestet, ob Markt-Stimmung und Nachrichten helfen – nutzt jetzt: "
                                  + lernen.regel_text(aktiv.get("regel")))
@@ -864,6 +890,7 @@ def main():
                 for n, st in erg["stile"].items():
                     if n in depot["coins"]:
                         depot["coins"][n]["stil_soll"] = st["stil"]
+                        depot["coins"][n]["probe"] = bool(st.get("probe"))
             text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(ZEITRAHMEN)} Charts"
             if aktiv.get("stop"):
                 text += f", Stop {aktiv['stop']}x ATR"
@@ -980,7 +1007,8 @@ def main():
             c["stil"] = soll
             c.pop("stop_sperre", None)
             meldungen.append(f"🔄 {name}: Stil {STIL_NAMEN.get(alt_stil, alt_stil)} → {STIL_NAMEN.get(soll, soll)}"
-                             + (" – Geld liegt sicher, bis sich Handeln wieder lohnt" if soll == "abwarten" else ""))
+                             + (" – Geld liegt sicher, bis sich Handeln wieder lohnt" if soll == "abwarten" else "")
+                             + (" – 🧪 zum Ausprobieren nur mit 100 €" if c.get("probe") else ""))
             if soll in ("investieren", "beides") and c["cash"] > 1 and not kasse_modus:
                 anteil = c["cash"] if soll == "investieren" else c["cash"] / 2
                 betrag = kaufe_invest(c, anteil, preis, zeit)
@@ -991,12 +1019,15 @@ def main():
         # Gemeinsame Kasse: investieren mit so viel Geld, wie die Chance hergibt (100 € … 60 % vom Depot)
         if kasse_modus and stil in ("investieren", "beides") and not c.get("invest"):
             ziel_betrag = MIN_EINSATZ * (depotwert * MAX_ANTEIL / MIN_EINSATZ) ** chance * (0.5 if stil == "beides" else 1.0)
+            if c.get("probe"):
+                ziel_betrag = MIN_EINSATZ                  # Probier-Modus: nur 100 €
             betrag = min(c["cash"], max(MIN_EINSATZ, ziel_betrag), depotwert * MAX_ANTEIL - im_coin(c, preis))
             if betrag >= MIN_EINSATZ:
                 betrag = kaufe_invest(c, betrag, preis, zeit)
                 trade(name, "Investiert", c["invest"]["einstieg"], betrag, None, 1)
                 meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel) – "
-                                 f"{round(betrag / depotwert * 100)} % vom Depot, Chance {chance_text(chance)}")
+                                 + ("🧪 zum Ausprobieren" if c.get("probe") else
+                                    f"{round(betrag / depotwert * 100)} % vom Depot, Chance {chance_text(chance)}"))
 
         # 2. Trend in jedem Chart
         trends = {}
@@ -1052,6 +1083,8 @@ def main():
                 chance = chance * (1.0 if einig >= 0.999 else 0.6)
                 risiko = RISIKO_MIN * (RISIKO_PRO_TRADE / RISIKO_MIN) ** chance      # 0,1 % … 10 % Risiko
                 einsatz = lernen.einsatz_berechnen(depotwert, preis, abstand, 1.0, rueck_depot, dict(cfg, risiko=risiko))
+                if c.get("probe"):
+                    einsatz = MIN_EINSATZ                  # Probier-Modus: nur 100 €
                 einsatz = min(max(einsatz, MIN_EINSATZ), c["cash"], depotwert * MAX_ANTEIL - im_coin(c, preis))
                 if einsatz < MIN_EINSATZ:
                     einsatz = 0.0
@@ -1065,7 +1098,8 @@ def main():
             pfeil = "🟢" if ziel == "LONG" else "🔴"
             stop_text = f", Stop {euro(c['pos']['stop'])}" if c["pos"].get("stop") else ""
             meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} ({round(einsatz / guthaben * 100)} % vom "
-                             f"{'Depot' if kasse_modus else 'Guthaben'}{', Chance ' + chance_text(chance) if kasse_modus else ''}) "
+                             f"{'Depot' if kasse_modus else 'Guthaben'}"
+                             f"{(', 🧪 zum Ausprobieren' if c.get('probe') else ', Chance ' + chance_text(chance)) if kasse_modus else ''}) "
                              f"bei {euro(preis)}{stop_text}")
 
         for alt in ("ema_schnell", "ema_langsam"):
@@ -1092,6 +1126,7 @@ def main():
                   "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "wissen": wissen_tage,
                   "max_anteil": MAX_ANTEIL, "min_einsatz": MIN_EINSATZ, "risiko_min": RISIKO_MIN,
                   "regel": aktiv.get("regel") or {}, "regel_text": lernen.regel_text(aktiv.get("regel")),
+                  "probe_bis": PROBE_BIS if probe_aktiv else None,
                   "stimmung": ({"wert": stimmung["wert"], "text": stimmung["text"], "ts": stimmung["ts"],
                                 "verlauf": [[t, stimmung["reihe"][t]] for t in sorted(stimmung["reihe"])[-30:]]}
                                if stimmung else None),

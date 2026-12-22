@@ -1,14 +1,14 @@
 {
  "coins": {
-  "BTC": "XBTEUR",
   "ETH": "ETHEUR",
   "LINK": "LINKEUR",
-  "HYPE": "HYPEEUR"
+  "HYPE": "HYPEEUR",
+  "ALGO": "ALGOEUR"
  },
  "namen": {
-  "BTC": "Bitcoin",
   "ETH": "Ethereum",
   "LINK": "Chainlink",
-  "HYPE": "Hyperliquid"
+  "HYPE": "Hyperliquid",
+  "ALGO": "ALGO"
  }
 }

@@ -140,7 +140,7 @@
       if (c.pleite) z.push('<div class="kbz"><span class="down">&#128128; liquidiert – Einsatz weg</span><span></span></div>');
       if (!z.length) z.push('<div class="kbz"><span class="muted">' + (d.kasse !== undefined ? "gerade kein Geld drin" + (c.stil === "abwarten" ? " – wartet ab" : " – wartet auf ein Signal") : "nichts") + '</span><span></span></div>');
       karten.push('<div class="kbcoin" style="--f:' + f + '"><div class="kk"><span><b>' + esc(n) + '</b><span class="st">' + esc(c.name || "") +
-        (d.stil_lernen && c.stil ? " · " + stilName(c.stil) : "") + (d.kasse !== undefined && c.chance !== undefined ? " · Chance " + (c.chance >= 0.7 ? "groß" : c.chance >= 0.4 ? "mittel" : "klein") : "") + '</span></span><span class="num"><b>' + eur(wert) + '</b> <span class="muted" style="font-size:12px">' +
+        (d.stil_lernen && c.stil ? " · " + stilName(c.stil) : "") + (c.probe ? " · &#129514; Probe mit 100 €" : "") + (d.kasse !== undefined && c.chance !== undefined && !c.probe ? " · Chance " + (c.chance >= 0.7 ? "groß" : c.chance >= 0.4 ? "mittel" : "klein") : "") + '</span></span><span class="num"><b>' + eur(wert) + '</b> <span class="muted" style="font-size:12px">' +
         (w.wert > 0 ? Math.round(wert / w.wert * 100) : 0) + " %</span></span></div>" + z.join("") + "</div>");
     });
     var frei = d.frei && d.frei.cash > 0.5 ? d.frei.cash : 0;
@@ -180,7 +180,7 @@
     });
     return '<div class="kbabschnitt"><h4>&#128270; Coins, die der Bot selbst prüft</h4><div class="kbklein" style="margin-bottom:6px">' + esc(a.entscheidung || "") +
       " · geprüft " + zeit(a.zeit) + "</div>" + z.join("") +
-      '<div class="kbklein" style="margin-top:6px">Er nimmt selbst neue Coins auf (höchstens ' + (a.max || 5) + "), wenn sie im Test Gewinn gebracht hätten. Löschen nur mit deinem Ja + Code (&#129302; oben).</div></div>";
+      '<div class="kbklein" style="margin-top:6px">Er nimmt selbst neue Coins auf (höchstens ' + (a.max || 5) + "), wenn sie im Test Gewinn gebracht hätten. " + (a.selbst ? "Schwache Coins tauscht er selbst gegen bessere aus (höchstens 1x am Tag)." : "Löschen nur mit deinem Ja + Code (&#129302; oben).") + "</div></div>";
   }
 
   /* ---------- 🔔 Fragen vom Bot ---------- */
@@ -218,6 +218,9 @@
   }
   function frageHtml() {
     var v = vorschlag(), oben = verbunden() ? "" : verbindenHtml();
+    var ca = S.daten && S.daten.eigen && S.daten.eigen.coin_auswahl;
+    if (!v && ca && ca.selbst) return '<div class="kbleer">&#129302; Der Bot entscheidet selbst.<br><span class="kbklein">Er nimmt neue Coins auf und tauscht schwache aus, ohne zu fragen (höchstens 1x am Tag).' +
+      (ca.entscheidung ? "<br>Zuletzt: " + esc(ca.entscheidung) : "") + "</span></div>" + fussHtml();
     if (!v) return oben + '<div class="kbleer">&#9989; Keine offenen Fragen.<br><span class="kbklein">Bevor der Bot einen Coin löscht, fragt er dich hier. Du antwortest mit deinem Code.</span></div>' + fussHtml();
     var a = antworten()[v.id];
     if (a) {

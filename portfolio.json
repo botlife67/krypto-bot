@@ -4,13 +4,13 @@
   "LINK": "LINKEUR",
   "HYPE": "HYPEEUR",
   "ALGO": "ALGOEUR",
-  "ONDO": "ONDOEUR"
+  "AVAX": "AVAXEUR"
  },
  "namen": {
   "ETH": "Ethereum",
   "LINK": "Chainlink",
   "HYPE": "Hyperliquid",
   "ALGO": "ALGO",
-  "ONDO": "Ondo"
+  "AVAX": "Avalanche"
  }
 }

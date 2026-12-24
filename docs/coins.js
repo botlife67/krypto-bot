@@ -30,7 +30,7 @@
     '<div class="card mt" id="markt"><div class="ch"><div class="lbl">&#10133; Coins f&uuml;r dein Portfolio</div><div class="ks" id="mk_info"></div></div>' +
     '<div id="mk_empf"></div>' +
     '<div class="ks" style="margin-bottom:8px">Die meistgehandelten Coins bei Kraken. <b>Bot-Test</b> = was deine aktuellen Bot-Regeln in den letzten Tagen mit dem Coin gemacht h&auml;tten. Eine Auswertung f&uuml;r dein Spielgeld &ndash; keine Anlageberatung.</div>' +
-    '<div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>Kurs</th><th>Heute</th><th>Umsatz 24h</th><th>Bot-Test</th><th>Trend</th><th>Top-Trader</th><th></th></tr></thead><tbody id="mk_tab"><tr><td colspan="8" class="muted">Die Liste wird beim n&auml;chsten Bot-Lauf erstellt.</td></tr></tbody></table></div>' +
+    '<div class="tw"><table class="lern"><thead><tr><th>Coin</th><th>Kurs</th><th>Heute</th><th>Umsatz 24h</th><th>Bot-Test</th><th>Trend</th><th></th></tr></thead><tbody id="mk_tab"><tr><td colspan="7" class="muted">Die Liste wird beim n&auml;chsten Bot-Lauf erstellt.</td></tr></tbody></table></div>' +
     '<div class="mkbar" id="mk_bar"><span id="mk_txt" style="flex:1 1 220px;font-size:14px;line-height:1.4"></span><span style="display:flex;gap:6px;flex-wrap:wrap">' +
     '<button class="plus grau" id="mk_ab">Abbrechen</button><button class="plus" id="mk_neu">GitHub öffnen</button><button class="plus" id="mk_save">Speichern</button></span></div></div>');
 
@@ -132,17 +132,12 @@
     var g = [];
     if (z.test !== undefined) g.push("Bot-Test: Deine Bot-Regeln hätten in den letzten " + (z.tage || 5).toLocaleString("de-DE", {maximumFractionDigits: 1}) + " Tagen " + vz((z.test - 1) * 100) + zahl((z.test - 1) * 100) + " % gemacht");
     if (z.trends) { var auf = 0, n = 0; for (var tf in z.trends) { n++; if (z.trends[tf]) auf++; } g.push(auf === n ? "Alle " + n + " Charts zeigen aufwärts" : (auf === 0 ? "Alle " + n + " Charts zeigen abwärts – gut für Short" : auf + " von " + n + " Charts aufwärts (gemischt)")); }
-    var k = z.konsens, h = k ? k.long + k.short : 0;
-    if (h) g.push(k.short > k.long ? k.short + " von " + h + " Top-Tradern sind Short" : (k.long > k.short ? k.long + " von " + h + " Top-Tradern sind Long" : "Die Top-Trader sind sich uneinig"));
-    if (z.passt) g.push("Trend und Top-Trader zeigen in dieselbe Richtung");
     g.push("Umsatz bei Kraken: " + umsatz(z.umsatz) + " in 24 Stunden");
     return g;
   }
   function zeigeMarkt() {
     var d = S.daten && S.daten.eigen, m = d && d.markt;
     if (!m || !m.liste) return;
-    var mk = S.daten.kopie && S.daten.kopie.markt_konsens;   // aktuelle Positionen der Top-Trader
-    if (mk) m.liste.forEach(function (z) { z.konsens = mk[z.sym] || {long: 0, short: 0}; });
     $("mk_info").textContent = "Stand: " + zeit(m.zeit) + " · wird täglich neu berechnet";
     var empf = m.liste.filter(function (z) { return z.sym === m.empfehlung; })[0];
     $("mk_empf").innerHTML = empf
@@ -153,7 +148,7 @@
       return '<tr><td data-l="Coin"><b>' + z.sym + '</b> <span class="muted">' + z.name + "</span>" + (z.sym === m.empfehlung ? " &#11088;" : "") +
         '</td><td data-l="Kurs" class="num">' + kurs(p) + '</td><td data-l="Heute">' + prozentZelle(z.heute) +
         '</td><td data-l="Umsatz 24h" class="num">' + umsatz(z.umsatz) + '</td><td data-l="Bot-Test">' + (z.test !== undefined ? prozentZelle(z.test - 1) : '<span class="muted">zu neu</span>') +
-        '</td><td data-l="Trend 15m/1h/4h">' + trendHtml(z.trends) + '</td><td data-l="Top-Trader">' + profiHtml(z.konsens) + '</td><td data-l="">' + knopf(z.sym) + "</td></tr>";
+        '</td><td data-l="Trend 15m/1h/4h">' + trendHtml(z.trends) + '</td><td data-l="">' + knopf(z.sym) + "</td></tr>";
     }).join("");
     document.querySelectorAll("#markt .plus[data-sym]").forEach(function (b) { b.onclick = function () { umschalten(b.getAttribute("data-sym")); }; });
     zeigeLeiste();

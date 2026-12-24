@@ -129,7 +129,7 @@ tr.neu td{animation:fu 2.5s}
   <div class="kpis">
     <div class="card"><div class="lbl">Depotwert</div><div class="kv num" id="k_wert">&ndash;</div><div class="ks num" id="k_start">&ndash;</div></div>
     <div class="card"><div class="lbl">Gewinn / Verlust</div><div class="kv num" id="k_plus">&ndash;</div><div class="ks num" id="k_proz">&ndash;</div></div>
-    <div class="card"><div class="lbl">Bot vs. nur halten</div><div class="kv num" id="k_diff">&ndash;</div><div class="ks num" id="k_halten">&ndash;</div></div>
+    <div class="card"><div class="lbl">Im Markt</div><div class="kv num" id="k_diff">&ndash;</div><div class="ks num" id="k_halten">&ndash;</div></div>
     <div class="card"><div class="lbl">Letzter Bot-Lauf</div><div class="kv num" id="k_count">--</div><div class="ks num" id="k_trades">&ndash;</div></div>
   </div>
   <div class="warn" id="warn"></div>
@@ -186,7 +186,7 @@ tr.neu td{animation:fu 2.5s}
   </div>
 
   <div class="card mt">
-    <div class="ch"><div class="lbl">Depot-Verlauf</div><div class="leg" style="margin:0"><span style="--c:#3b82f6">Bot</span><span style="--c:#7d8799">Nur halten</span></div></div>
+    <div class="ch"><div class="lbl">Depot-Verlauf</div><div class="leg" style="margin:0"><span style="--c:#3b82f6">Bot</span></div></div>
     <div id="equity"></div>
   </div>
 
@@ -623,7 +623,7 @@ function zeigeEquity() {
   });
   var w = liveWerte(), jetzt = Math.floor(Date.now() / 1000) + OFF;
   if (w && jetzt > zuletzt) { bot.push({time: jetzt, value: w.wert}); halt.push({time: jetzt, value: w.halten}); }
-  eqBot.setData(bot); eqHalten.setData(halt);
+  eqBot.setData(bot); eqHalten.setData([]);
   eqChart.timeScale().fitContent();
 }
 
@@ -643,7 +643,7 @@ function zeigeLernen() {
   kt.innerHTML = (dd.gebuehr ? "🧾 <b>Ehrliche Kosten wie bei Kraken:</b> Gebühr jetzt " + zahl(dd.gebuehr * 100) + " % pro Kauf und Verkauf (sinkt mit mehr Umsatz · letzte 30 Tage: " + eur(dd.umsatz_30t || 0) +
     ") · Kursabweichung 0,05–0,15 % · Hebel-Zinsen 0,02 % je 4 Std. · Liquidation schon bei 40 % Rest plus 2 % Gebühr." : "") +
     (dd.vorher && dd.vorher.wert ? "<br>📁 Erster Test mit " + eur(dd.vorher.start_kapital) + ": " + vz(dd.vorher.wert / dd.vorher.start_kapital * 100 - 100) + zahl(dd.vorher.wert / dd.vorher.start_kapital * 100 - 100) +
-      " % (nur halten: " + vz(dd.vorher.halten / dd.vorher.start_kapital * 100 - 100) + zahl(dd.vorher.halten / dd.vorher.start_kapital * 100 - 100) + " %) – im Archiv gespeichert." : "");
+      " % – im Archiv gespeichert." : "");
   var wt = dd.wissen || {}, wn = Object.keys(wt).filter(function (n) { return dd.coins[n] && dd.coins[n].aktiv !== false; });
   var tg = function (x) { return Math.round(x).toLocaleString("de-DE"); };
   $("l_text").textContent = (l.gedaechtnis_tage ? "🧠 Gedächtnis: " + tg(l.gedaechtnis_tage) + " Tage Kursgeschichte" + (wn.length ? " (" + wn.map(function (n) { return n + " " + tg(wt[n]); }).join(" · ") + " Tage)" : "") + " · " + (l.lerntage || 0) + " Lerntage Erfahrung (alte Erkenntnisse zählen weiter mit). " : "") +
@@ -692,9 +692,9 @@ function sekunde() {
   var proz = w.plus / d.start_kapital * 100;
   setzeKpi("k_plus", vz(w.plus) + eur(w.plus), w.plus, w.plus);
   var kp = $("k_proz"); kp.textContent = vz(proz) + zahl(proz) + " % seit Start"; farbe(kp, proz);
-  var diff = w.wert - w.halten;
-  setzeKpi("k_diff", vz(diff) + eur(diff), diff, diff);
-  $("k_halten").textContent = "Nur halten: " + eur(w.halten);
+  var kasse = d.kasse !== undefined ? d.kasse : null, imMarkt = kasse !== null ? Math.max(0, w.wert - kasse) : null;
+  setzeKpi("k_diff", imMarkt !== null ? eur(imMarkt) : "–", imMarkt || 0, 0);
+  $("k_halten").textContent = kasse !== null ? "Kasse: " + eur(kasse) + " · " + zahl(imMarkt / w.wert * 100) + " % investiert" : "";
   $("k_start").textContent = "Start: " + eur(d.start_kapital) + " am " + zeit(d.start) + (d.sparquote ? " · 💰 Spartopf " + eur(d.gespart || 0) : "");
   var vor = Math.floor((Date.now() - Date.parse(d.letzter_lauf)) / 6e4), kc = $("k_count");
   kc.textContent = vor < 1 ? "gerade eben" : (vor < 120 ? "vor " + vor + " Min." : "vor " + Math.floor(vor / 60) + " Std.");
@@ -746,8 +746,8 @@ setInterval(ladeDepot, 30000);
 setInterval(zeigeEquity, 15000);
 sekunde();
 </script>
-<script src="extra.js"></script>
-<script src="coins.js?v=20261220b"></script>
-<script src="depot.js?v=20261222a"></script>
+<script src="extra.js?v=20261224a"></script>
+<script src="coins.js?v=20261224a"></script>
+<script src="depot.js?v=20261224a"></script>
 </body>
 </html>

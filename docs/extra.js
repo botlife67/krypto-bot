@@ -1,10 +1,10 @@
-/* Zusatz zur App: Menü (Mein Bot / Top-Trader), Duell-Anzeige, Trader-Liste und Benachrichtigungen */
+/* Zusatz zur App: Benachrichtigungen (Top-Trader-Bot und "nur halten" sind abgeschaltet) */
 (function () {
   var L = {
     get: function (k, d) { try { var v = localStorage.getItem("kb_" + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
     set: function (k, v) { try { localStorage.setItem("kb_" + k, JSON.stringify(v)); } catch (e) {} }
   };
-  S.modus = L.get("modus", "eigen");
+  S.modus = "eigen"; L.set("modus", "eigen");
   S.daten = {eigen: null, kopie: null};
   var E = {liste: [], bekannt: null, gelesen: L.get("gelesen", null), ton: L.get("ton", true), system: L.get("system", false)};
   var hatSystem = typeof Notification !== "undefined";
@@ -37,19 +37,7 @@
   /* ---------- Bausteine einfügen ---------- */
   var kopf = document.querySelector("header");
   document.querySelector("header .right").insertAdjacentHTML("afterbegin", '<button class="glocke" id="glocke" aria-label="Benachrichtigungen">&#128276;<b id="g_n"></b></button>');
-  kopf.insertAdjacentHTML("afterend",
-    '<div class="menu" id="menu"><button data-m="eigen">&#129504; Mein Bot</button><button data-m="kopie">&#128081; Top-Trader kopieren</button></div>' +
-    '<div class="hinweis" id="hinweis"></div>' +
-    '<div class="duell" id="duell">' +
-    '<div class="card" data-m="eigen"><div class="lbl">&#129504; Mein Bot</div><div class="kv num" id="du_eigen">-</div><div class="ks num" id="du_eigen2">-</div><span class="krone" id="kr_eigen"></span></div>' +
-    '<div class="card" data-m="kopie"><div class="lbl">&#128081; Top-Trader</div><div class="kv num" id="du_kopie">-</div><div class="ks num" id="du_kopie2">-</div><span class="krone" id="kr_kopie"></span></div>' +
-    '<div class="card"><div class="lbl">&#128202; Nur halten</div><div class="kv num" id="du_halten">-</div><div class="ks num" id="du_halten2">-</div><span class="krone" id="kr_halten"></span></div>' +
-    '</div>');
-  $("multi").insertAdjacentHTML("afterend",
-    '<div class="card mt" id="traderkarte" style="display:none"><div class="ch"><div class="lbl">&#128081; Die Top-Trader, denen der Bot folgt</div><div class="ks num" id="tr_info"></div></div>' +
-    '<div class="ks" style="margin-bottom:8px">Die 20 Trader mit dem h&ouml;chsten Gewinn im letzten Monat auf der B&ouml;rse Hyperliquid, wo alle Positionen &ouml;ffentlich sind. Der Bot geht mit, wenn mindestens 4 von ihnen einen Coin halten und 2/3 davon auf derselben Seite sind.</div>' +
-    '<div class="tfs" id="tr_konsens"></div>' +
-    '<div class="tw"><table class="lern"><thead><tr><th>#</th><th>Trader</th><th>Konto</th><th>Gewinn 30 Tage</th><th>Positionen jetzt</th></tr></thead><tbody id="tr_tab"></tbody></table></div></div>');
+  kopf.insertAdjacentHTML("afterend", '<div class="hinweis" id="hinweis"></div>');
   document.body.insertAdjacentHTML("beforeend",
     '<div class="npanel" id="npanel">' +
     '<div class="ch"><div class="lbl">&#128276; Benachrichtigungen</div><button class="knopf" id="np_zu">Schlie&szlig;en</button></div>' +
@@ -63,35 +51,17 @@
 
   /* ---------- Menü ---------- */
   function zeigeMenu() {
-    document.querySelectorAll("#menu button, #duell .card[data-m]").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-m") === S.modus); });
-    $("lernen").style.display = S.modus === "eigen" ? "" : "none";
-    $("traderkarte").style.display = S.modus === "kopie" ? "" : "none";
-    var h = $("hinweis");
-    if (S.modus === "kopie" && !S.daten.kopie) { h.style.display = "block"; h.textContent = "Der Top-Trader-Bot startet beim nächsten Bot-Lauf. Bis dahin siehst du hier noch deinen eigenen Bot."; }
-    else if (S.modus === "kopie" && S.daten.kopie && S.daten.kopie.status !== "ok") { h.style.display = "block"; h.textContent = "Hyperliquid war beim letzten Lauf nicht erreichbar – der Bot hält seine Positionen und versucht es beim nächsten Lauf wieder."; }
-    else h.style.display = "none";
+    $("lernen").style.display = "";
+    $("hinweis").style.display = "none";
   }
-  function setzeModus(m) {
-    if (!m || m === S.modus) return;
-    S.modus = m; L.set("modus", m);
-    S.letzterLauf = ""; S.tradeIds = null; S.alt = {};
-    zeigeMenu(); ladeDepot();
-    window.scrollTo({top: 0, behavior: "smooth"});
-  }
-  document.querySelectorAll("#menu button, #duell .card[data-m]").forEach(function (b) {
-    b.addEventListener("click", function () { setzeModus(b.getAttribute("data-m")); });
-  });
 
   /* ---------- Daten: beide Depots laden ---------- */
   var holeEigen = holeDepot;
   holeDepot = function () {
-    var url = datenUrl().replace("data.json", "kopie.json");
-    var kopie = location.protocol === "file:" ? Promise.resolve(null)
-      : fetch(url + "?t=" + Date.now(), {cache: "no-store"}).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; });
-    return Promise.all([holeEigen(), kopie]).then(function (r) {
-      S.daten.eigen = r[0]; S.daten.kopie = r[1];
-      zeigeMenu(); pruefeEreignisse(); zeigeTrader();
-      return S.modus === "kopie" && r[1] ? r[1] : r[0];
+    return holeEigen().then(function (d) {
+      S.daten.eigen = d; S.daten.kopie = null;
+      zeigeMenu(); pruefeEreignisse();
+      return d;
     });
   };
 
@@ -116,29 +86,6 @@
                : "Der Bot geht mit, sobald mindestens 4 Top-Trader " + S.coin + " halten und 2/3 davon auf derselben Seite sind.");
   };
 
-  /* ---------- Duell: wer liegt vorne? ---------- */
-  function werte(d) {
-    if (!d) return null;
-    var alt = S.depot; S.depot = d;
-    var w = liveWerte(); S.depot = alt;
-    return w;
-  }
-  function zeigeDuell() {
-    var a = werte(S.daten.eigen), b = werte(S.daten.kopie);
-    var feld = function (id, w, start) {
-      if (!w) { $("du_" + id).textContent = "startet bald"; $("du_" + id + "2").textContent = ""; return null; }
-      var p = (w - start) / start * 100;
-      $("du_" + id).textContent = eur(w); farbe($("du_" + id), w - start);
-      $("du_" + id + "2").textContent = vz(p) + zahl(p) + " %"; farbe($("du_" + id + "2"), p);
-      return w;
-    };
-    var x = feld("eigen", a && a.wert, a ? S.daten.eigen.start_kapital : 1);
-    var y = feld("kopie", b && b.wert, b ? S.daten.kopie.start_kapital : 1);
-    var z = feld("halten", a && a.halten, a ? S.daten.eigen.start_kapital : 1);
-    var best = Math.max(x || -1, y || -1, z || -1);
-    ["eigen", "kopie", "halten"].forEach(function (id, i) { $("kr_" + id).textContent = [x, y, z][i] === best && best > 0 ? "👑 vorne" : ""; });
-  }
-  setInterval(zeigeDuell, 1000);
 
   /* ---------- Trader-Liste ---------- */
   function usd(n) { return n >= 1e6 ? (n / 1e6).toLocaleString("de-DE", {maximumFractionDigits: 1}) + " Mio. $" : Math.round(n / 1e3) + " Tsd. $"; }
@@ -174,7 +121,7 @@
   }
   function sammle() {
     var out = [];
-    [["eigen", "🧠 Mein Bot"], ["kopie", "👑 Top-Trader"]].forEach(function (q) {
+    [["eigen", "🧠 Mein Bot"]].forEach(function (q) {
       var d = S.daten[q[0]]; if (!d) return;
       (d.trades || []).forEach(function (t) { out.push({id: q[0] + t.zeit + t.coin + t.art, zeit: Date.parse(t.zeit), quelle: q[1], text: text(t)}); });
       ((d.lernen && d.lernen.historie) || []).forEach(function (h) {

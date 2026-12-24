@@ -27,11 +27,6 @@ jobs:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
         run: python bot.py
 
-      - name: Top-Trader-Bot ausführen
-        env:
-          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-        run: python kopie.py || echo "Top-Trader-Bot hatte ein Problem"
-
       - name: Depot speichern
         run: |
           git config user.name "spielgeld-bot"

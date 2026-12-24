@@ -151,7 +151,7 @@
     var summe = teile.reduce(function (a, t) { return a + t.w; }, 0) || 1;
     var plus = w.wert - d.start_kapital;
     var html = '<div class="kbsum"><div><div class="lbl">Gesamtwert</div><div class="kv num">' + eur(w.wert) + '</div><div class="kbklein">Start ' + eur(d.start_kapital) + "</div></div>" +
-      '<div><div class="lbl">Gewinn / Verlust</div><div class="kv">' + geld(plus) + '</div><div class="kbklein">' + proz(plus / d.start_kapital) + " · nur halten: " + eur(w.halten) + "</div></div></div>" +
+      '<div><div class="lbl">Gewinn / Verlust</div><div class="kv">' + geld(plus) + '</div><div class="kbklein">' + proz(plus / d.start_kapital) + " seit Start</div></div></div>" +
       '<div class="lbl">Wo das Geld steckt</div><div class="kbbar">' + teile.map(function (t) { return '<i style="background:' + t.f + ";width:" + (t.w / summe * 100).toFixed(2) + '%"></i>'; }).join("") + "</div>" +
       '<div class="kbleg">' + teile.map(function (t) { return '<span style="--f:' + t.f + '">' + esc(t.n) + " " + Math.round(t.w / summe * 100) + " %</span>"; }).join("") + "</div>" +
       '<div class="kbklein" style="margin:-4px 0 10px">Im Markt: <b>' + eur(imMarkt) + "</b> · Bargeld: <b>" + eur(bargeld) + "</b>" + (topf ? " · Spartopf: <b>" + eur(topf) + "</b>" : "") + "</div>" +

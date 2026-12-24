@@ -904,11 +904,7 @@ def main():
     # 0b. Coin-Markt (einmal am Tag): passende Coins für die Liste in der App suchen
     if not TESTDATEN and ts - depot.get("markt", {}).get("ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
         try:
-            kopie_datei = os.path.join(os.path.dirname(DATEI), "kopie.json")
-            konsens = {}
-            if os.path.exists(kopie_datei):
-                with open(kopie_datei, encoding="utf-8") as f:
-                    konsens = json.load(f).get("markt_konsens", {})
+            konsens = {}                       # Top-Trader-Bot ist abgeschaltet: keine Profi-Positionen mehr
             depot["markt"] = markt.scanne(aktiv, cfg, ZEITRAHMEN, COINS, hole_kerzen, konsens, zeit)
             print("Markt-Scan fertig, Empfehlung:", depot["markt"]["empfehlung"])
         except Exception as e:
@@ -1142,8 +1138,8 @@ def main():
     heute = zeit.strftime("%Y-%m-%d")
     if zeit.hour >= TAGESBILANZ_UM_UTC and depot.get("letzte_tagesbilanz") != heute:
         push("Tagesbilanz Spielgeld-Bot",
-             f"Depot: {euro(wert)} ({'+' if plus >= 0 else ''}{euro(plus)})\n"
-             f"Nur halten waere: {euro(halten)}\nSpartopf: {euro(depot['gespart'])}", tags="bar_chart")
+             f"Depot: {euro(wert)} ({'+' if plus >= 0 else ''}{euro(plus)})"
+             + (f"\nSpartopf: {euro(depot['gespart'])}" if depot.get("gespart") else ""), tags="bar_chart")
         depot["letzte_tagesbilanz"] = heute
 
     os.makedirs(os.path.dirname(DATEI), exist_ok=True)

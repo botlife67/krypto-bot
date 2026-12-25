@@ -158,6 +158,8 @@ def backtest(alle, zeitrahmen, schnell, langsam, einstieg, von, bis, cfg, stop=N
     halte = cfg["haltekosten"] * sek_kurz / 3600
     cash, gespart, pos, letzter, hoch = 1.0, 0.0, None, None, 1.0
     regel, stimmung, news = cfg.get("regel") or {}, cfg.get("stimmung_reihe"), alle.get("_news")
+    if alle.get("_aktie"):
+        regel = {}                               # Krypto-Stimmung und Krypto-Nachrichten gelten nicht für Aktien
 
     def wert_pos(p, kurs):
         diff = kurs - p["ein"] if p["r"] == "L" else p["ein"] - kurs
@@ -333,7 +335,8 @@ def lerne(kerzen, zeitrahmen, aktiv, cfg, stile=None, erfahrung=None):
     """kerzen: {coin: {zeitrahmen: [kerzen]}}. Gibt das Lernergebnis zurück."""
     kurz = min(zeitrahmen, key=zeitrahmen.get)
     sek = zeitrahmen[kurz] * 60
-    zeiten = [x["t"] + sek for x in next(iter(kerzen.values()))[kurz][:-1]]
+    laengste = max(kerzen.values(), key=lambda k: len(k[kurz]))   # Zeitachse vom Coin mit der längsten Geschichte
+    zeiten = [x["t"] + sek for x in laengste[kurz][:-1]]
     aufwaermen = 3 * max(l for _, l in EMA_PAARE)
     start, ende = zeiten[min(aufwaermen, len(zeiten) // 2)], zeiten[-1]
     anteil = 0.75 if ende - start >= LANGES_WISSEN_TAGE * 86400 else 0.5

@@ -20,6 +20,7 @@ Ablauf bei jedem "Bot-Lauf" (GitHub startet ihn alle 15 Minuten):
   6. Push-Nachricht aufs iPhone (App "ntfy")
 """
 
+import bisect
 import json
 import math
 import os
@@ -78,6 +79,8 @@ MIN_EINSATZ = 100.0              # zum Ausprobieren: ab 100 €
 PROBE_MODUS = True               # Tests noch im Minus? Dann trotzdem handeln – aber nur mit 100 € pro Coin (Erfahrung sammeln)
 PROBE_BIS = "2026-12-25T19:45:00+00:00"   # 3 Tage, danach schaltet er sich von selbst ab (25.12., 20:45 Uhr)
 SELBST_ENTSCHEIDEN = True        # Bot tauscht Coins selbst aus, ohne zu fragen
+AKTIEN = True                    # Aktien (Kraken xStocks mit Hebel) kommen mit in die Auswahl
+MIN_TAGE_KANDIDAT = 5            # so viele Tage Kursgeschichte braucht ein Kandidat mindestens
 RISIKO_MIN = 0.001               # kleine Chance: ein Stop-Loss kostet höchstens 0,1 % vom Depot (= Einsatz um 100 €)
 COIN_AUSWAHL = True              # Bot sucht selbst passende Coins (Löschen nur mit deiner Erlaubnis + Code)
 MAX_COINS_BOT = 5                # so viele Coins darf der Bot höchstens selbst im Portfolio haben
@@ -120,12 +123,38 @@ def jetzt():
     return datetime.now(timezone.utc)
 
 
+def ist_aktie(paar_oder_sym):
+    """Aktien sind bei Kraken Token gegen US-Dollar (xStocks), z. B. AAPLx = Apple."""
+    s = str(paar_oder_sym)
+    return s.endswith("xUSD") or (len(s) > 1 and s.endswith("x") and s[:-1].replace(".", "").isalnum()
+                                  and s[:-1].upper() == s[:-1])
+
+
+_DOLLARKURS = {}
+
+
+def dollarkurs(minuten):
+    """EUR/USD-Kerzen von Kraken (einmal pro Lauf), um Aktienkurse in Euro umzurechnen."""
+    if minuten not in _DOLLARKURS:
+        req = urllib.request.Request(f"https://api.kraken.com/0/public/OHLC?pair=EURUSD&interval={minuten}",
+                                     headers={"User-Agent": "spielgeld-bot"})
+        with urllib.request.urlopen(req, timeout=20) as r:
+            daten = json.load(r)
+        if daten.get("error"):
+            raise RuntimeError(f"Kraken-Fehler: {daten['error']}")
+        reihe = next(v for k, v in daten["result"].items() if k != "last")
+        _DOLLARKURS[minuten] = ([int(k[0]) for k in reihe], [float(k[4]) for k in reihe])
+    return _DOLLARKURS[minuten]
+
+
 def hole_kerzen(paar, minuten):
-    """Kerzen (alt -> neu). Die letzte Kerze läuft noch (= aktueller Kurs)."""
+    """Kerzen (alt -> neu). Die letzte Kerze läuft noch (= aktueller Kurs). Aktien werden in Euro umgerechnet."""
     if TESTDATEN:
         return testkerzen(paar, minuten)
     time.sleep(0.4)  # Kraken nicht überlasten
-    url = f"https://api.kraken.com/0/public/OHLC?pair={paar}&interval={minuten}"
+    aktie = ist_aktie(paar)
+    url = f"https://api.kraken.com/0/public/OHLC?pair={paar}&interval={minuten}" + \
+        ("&asset_class=tokenized_asset" if aktie else "")
     req = urllib.request.Request(url, headers={"User-Agent": "spielgeld-bot"})
     with urllib.request.urlopen(req, timeout=20) as r:
         daten = json.load(r)
@@ -133,8 +162,16 @@ def hole_kerzen(paar, minuten):
         raise RuntimeError(f"Kraken-Fehler: {daten['error']}")
     ergebnis = daten["result"]
     key = next(k for k in ergebnis if k != "last")
-    return [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4])}
-            for k in ergebnis[key]]
+    kerzen = [{"t": int(k[0]), "o": float(k[1]), "h": float(k[2]), "l": float(k[3]), "c": float(k[4])}
+              for k in ergebnis[key]]
+    if aktie:                                  # US-Dollar -> Euro, mit dem Kurs zur selben Zeit
+        zeiten, kurse = dollarkurs(minuten)
+        for k in kerzen:
+            i = max(0, bisect.bisect_right(zeiten, k["t"]) - 1)
+            fx = kurse[i]
+            for f in ("o", "h", "l", "c"):
+                k[f] = k[f] / fx
+    return kerzen
 
 
 def testkerzen(paar, minuten):
@@ -304,7 +341,7 @@ def hole_bitstamp(name, von, anzahl=1000):
 def wissen_nachladen(name, ts, budget):
     """Füllt das Archiv mit älteren Tagen (bis ARCHIV_TAGE zurück), die der Bot noch nicht kennt.
     Tage, die er selbst bei Kraken gespeichert hat, bleiben unverändert. Gibt die benutzten Abrufe zurück."""
-    if budget <= 0:
+    if budget <= 0 or ist_aktie(name):          # Aktien gibt es bei Bitstamp nicht – die sammelt der Bot selbst
         return 0
     ordner = os.path.join(ARCHIV_ORDNER, "kerzen", name)
     vorhanden = set(os.listdir(ordner)) if os.path.isdir(ordner) else set()
@@ -527,7 +564,23 @@ def nein_pause(sym, heute):
         return False
 
 
-def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
+def fenster_fuer(lang, start, mitte, ende):
+    """Kürzere Kursgeschichte (z. B. neue Aktien): fair auf dem eigenen Zeitraum testen (halb lernen, halb prüfen)."""
+    if lang and lang[0]["t"] <= start + 2 * 86400:
+        return start, mitte, ende, False
+    aufwaermen = 3 * max(l for _, l in lernen.EMA_PAARE)
+    zeiten = [x["t"] for x in lang]
+    s = zeiten[min(aufwaermen, len(zeiten) // 2)]
+    return s, s + (ende - s) // 2, ende, True
+
+
+def steckbrief_im_fenster(kl, aktiv, cfg, f):
+    w_lern = lernen.stil_test(kl, ZEITRAHMEN, aktiv, f[0], f[1], cfg)
+    w_pruef = lernen.stil_test(kl, ZEITRAHMEN, aktiv, f[1], f[2], cfg)
+    return coin_steckbrief({s: {"lern": w_lern[s], "pruef": w_pruef[s]} for s in w_lern})
+
+
+def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget, kerzen_lernen=None):
     """Prüft jeden Tag die besten neuen Coins aus dem Markt-Scan mit 1 Jahr Wissen.
     - Ist Platz und ein Coin hätte Gewinn gebracht: der Bot nimmt ihn selbst auf.
     - Ist ein neuer Coin klar besser als dein schwächster: mit SELBST_ENTSCHEIDEN tauscht der Bot selbst
@@ -553,19 +606,34 @@ def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
                 print("Wissen für", sym, "nicht geladen:", e)
             lang = archiv_laden(sym, k[kurz], ts)
             eintrag["tage"] = round(len(lang) * ZEITRAHMEN[kurz] / 1440)
-            if not lang or lang[0]["t"] > start + 2 * 86400:
+            if z.get("aktie"):
+                eintrag["aktie"] = True
+            if not lang or len(lang) * ZEITRAHMEN[kurz] < MIN_TAGE_KANDIDAT * 1440:
                 eintrag["grund"] = "zu wenig Kursgeschichte"
             else:
                 kl = lern_kerzen(k, kurz, lang)
-                w_lern = lernen.stil_test(kl, ZEITRAHMEN, aktiv, start, mitte, cfg)
-                w_pruef = lernen.stil_test(kl, ZEITRAHMEN, aktiv, mitte, ende, cfg)
-                eintrag.update(coin_steckbrief({s: {"lern": w_lern[s], "pruef": w_pruef[s]} for s in w_lern}))
+                if z.get("aktie"):
+                    kl["_aktie"] = True
+                f = fenster_fuer(lang, start, mitte, ende)
+                eintrag.update(steckbrief_im_fenster(kl, aktiv, cfg, f))
+                eintrag["fenster"] = list(f[:3])
+                if f[3] and kerzen_lernen:
+                    # Fair vergleichen: deine Coins auf genau demselben (kürzeren) Zeitraum testen
+                    vgl = {n: steckbrief_im_fenster(kerzen_lernen[n], aktiv, cfg, f) for n in portfolio
+                           if n in kerzen_lernen}
+                    if vgl:
+                        eintrag["vergleich"] = {n: round(v["q"], 4) for n, v in vgl.items()}
         except Exception as e:
             eintrag["grund"] = "Prüfung fehlgeschlagen"
             print("Kandidat", sym, "nicht geprüft:", e)
         geprueft.append(eintrag)
 
     gut = [e for e in geprueft if "q" in e]
+    for e in gut:                               # gegen welchen deiner Coins tritt er an?
+        vergleich = e.get("vergleich") or {n: v["q"] for n, v in portfolio.items()}
+        if vergleich:
+            e["gegen"] = min(vergleich, key=vergleich.get)
+            e["vorsprung"] = round(e["q"] - vergleich[e["gegen"]], 4)
     beste = max(gut, key=lambda e: e["q"]) if gut else None
     alt_vorschlag = depot.get("vorschlag")
     vorschlag, entscheidung = None, "Kein neuer Coin war besser als deine jetzigen."
@@ -580,24 +648,31 @@ def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget):
         COIN_NAMEN[beste["sym"]] = beste["name"]
         portfolio_speichern(neu)
         entscheidung = f"{beste['sym']} aufgenommen – hätte Gewinn gebracht ({beste['stil']})."
+        f_b = beste.get("fenster") or [start, mitte, ende]
         meldungen.append(f"🆕 Bot nimmt {beste['sym']} ({beste['name']}) ins Portfolio – im Test "
-                         f"{(beste['pruef'] - 1) * 100:+.1f} % in den letzten {round((ende - mitte) / 86400)} Tagen")
+                         f"{(beste['pruef'] - 1) * 100:+.1f} % in den letzten {round((f_b[2] - f_b[1]) / 86400)} Tagen")
     elif beste and portfolio:
-        schwach = min(portfolio, key=lambda n: portfolio[n]["q"])
+        tauschbar = [e for e in gut if "vorsprung" in e]
+        if tauschbar:
+            beste = max(tauschbar, key=lambda e: e["vorsprung"])
+        schwach = beste.get("gegen") or min(portfolio, key=lambda n: portfolio[n]["q"])
+        pv = {**portfolio, schwach: dict(portfolio.get(schwach, {}), q=beste["q"] - beste.get("vorsprung", 0))}
         letzter = (depot.get("coin_auswahl") or {}).get("letzter_tausch", 0)
-        if SELBST_ENTSCHEIDEN and beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG and ts - letzter < 86400:
+        if SELBST_ENTSCHEIDEN and beste["q"] > pv[schwach]["q"] + TAUSCH_VORSPRUNG and ts - letzter < 86400:
             entscheidung = f"{beste['sym']} wäre besser als {schwach} – getauscht wird höchstens 1x am Tag."
-        elif SELBST_ENTSCHEIDEN and beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG:
+        elif SELBST_ENTSCHEIDEN and beste["q"] > pv[schwach]["q"] + TAUSCH_VORSPRUNG:
             neu = {n: p for n, p in COINS.items() if n != schwach}
             neu[beste["sym"]] = beste["paar"]
             COIN_NAMEN[beste["sym"]] = beste["name"]
             portfolio_speichern(neu)
             depot["letzter_tausch"] = ts
             entscheidung = f"Selbst entschieden: {schwach} raus, {beste['sym']} rein."
-            meldungen.append(f"🔁 Bot tauscht selbst: {schwach} raus, {beste['sym']} ({beste['name']}) rein – im Test "
-                             f"{(portfolio[schwach]['pruef'] - 1) * 100:+.1f} % gegen {(beste['pruef'] - 1) * 100:+.1f} % "
-                             f"in den letzten {round((ende - mitte) / 86400)} Tagen")
-        elif beste["q"] > portfolio[schwach]["q"] + TAUSCH_VORSPRUNG and not nein_pause(schwach, heute):
+            b_tage = round((beste["fenster"][2] - beste["fenster"][1]) / 86400) if beste.get("fenster") else \
+                round((ende - mitte) / 86400)
+            meldungen.append(f"🔁 Bot tauscht selbst: {schwach} raus, {beste['sym']} ({beste['name']}) rein – "
+                             f"im Test klar besser (Prüfphase {(beste['pruef'] - 1) * 100:+.1f} % in {b_tage} Tagen)"
+                             + (" – ist eine Aktie, hat erst wenig Kursgeschichte" if beste.get("aktie") else ""))
+        elif beste["q"] > pv[schwach]["q"] + TAUSCH_VORSPRUNG and not nein_pause(schwach, heute):
             vid = f"{schwach}-{beste['sym']}"
             gleich = alt_vorschlag and alt_vorschlag["id"].startswith(vid + "-")
             vorschlag = {"id": alt_vorschlag["id"] if gleich else vid + "-" + heute.isoformat(),
@@ -805,6 +880,8 @@ def main():
             except Exception as e:
                 print("Wissen nachladen klappt gerade nicht bei", n, e)
             kerzen_lernen[n] = lern_kerzen(k, kurz, archiv_laden(n, k[kurz], ts))
+            if ist_aktie(n):
+                kerzen_lernen[n]["_aktie"] = True          # Krypto-Stimmung gilt nicht für Aktien
         except Exception as e:
             print("Archiv-Problem bei", n, e)
             kerzen_lernen[n] = k
@@ -905,7 +982,9 @@ def main():
     if not TESTDATEN and ts - depot.get("markt", {}).get("ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
         try:
             konsens = {}                       # Top-Trader-Bot ist abgeschaltet: keine Profi-Positionen mehr
-            depot["markt"] = markt.scanne(aktiv, cfg, ZEITRAHMEN, COINS, hole_kerzen, konsens, zeit)
+            depot["markt"] = markt.scanne(aktiv, cfg, ZEITRAHMEN, COINS, hole_kerzen, konsens, zeit,
+                                          speichern=lambda s, k15: archiv_speichern(s, k15, ts) if AKTIEN else None,
+                                          aktien=AKTIEN)
             print("Markt-Scan fertig, Empfehlung:", depot["markt"]["empfehlung"])
         except Exception as e:
             print("Markt-Scan fehlgeschlagen:", e)
@@ -913,7 +992,7 @@ def main():
     if COIN_AUSWAHL and lern.get("fenster") and lern.get("stile") and (depot.get("markt") or {}).get("liste") \
             and (depot.get("markt") or {}).get("ts", 0) > (depot.get("coin_auswahl") or {}).get("markt_ts", 0):
         try:
-            budget = coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget)
+            budget = coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget, kerzen_lernen)
             depot["coin_auswahl"]["markt_ts"] = depot["markt"]["ts"]
         except Exception as e:
             print("Coin-Auswahl fehlgeschlagen:", e)
@@ -1040,7 +1119,7 @@ def main():
         else:
             ziel = None
         # Zusatz-Wissen: nur wenn der Bot in seinen Tests gesehen hat, dass es hilft
-        regel = aktiv.get("regel") or {}
+        regel = {} if ist_aktie(name) else (aktiv.get("regel") or {})   # Krypto-Stimmung nicht für Aktien
         c.pop("gebremst", None)
         if regel and ziel:
             tag = nachrichten.tag_von(ts)

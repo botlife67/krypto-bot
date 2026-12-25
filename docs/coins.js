@@ -310,7 +310,7 @@
   /* Live-Kurse für die Liste (jede Minute) */
   function ladeListenKurse() {
     var m = S.daten && S.daten.eigen && S.daten.eigen.markt; if (!m || !m.liste) return;
-    var paare = {}; m.liste.forEach(function (z) { paare[z.paar] = z.sym; });
+    var paare = {}; m.liste.forEach(function (z) { if (!z.aktie) paare[z.paar] = z.sym; });   // Aktien: Kurs vom Bot (in Euro)
     fetch("https://api.kraken.com/0/public/Ticker?pair=" + Object.keys(paare).join(","))
       .then(function (r) { return r.json(); })
       .then(function (j) {

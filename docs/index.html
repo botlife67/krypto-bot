@@ -276,12 +276,22 @@ function emaReihe(kerzen, n) {
   return out;
 }
 function lokal(k) { return {time: k.time + OFF, open: k.open, high: k.high, low: k.low, close: k.close}; }
+function istAktie(n) { return !!(COINS[n] && /xUSD$/.test(COINS[n].rest)); }   // Aktien-Token (xStocks) in US-Dollar
+var DOLLAR = null;
+function dollarKurs() {   // EUR/USD, um Aktienkurse in Euro anzuzeigen
+  if (!DOLLAR) DOLLAR = fetch("https://api.kraken.com/0/public/Ticker?pair=EURUSD").then(function (r) { return r.json(); })
+    .then(function (j) { return +j.result[Object.keys(j.result)[0]].c[0]; })
+    .catch(function () { DOLLAR = null; return 1; });
+  return DOLLAR;
+}
 function holeKerzen(coin, minuten) {
-  return fetch("https://api.kraken.com/0/public/OHLC?pair=" + COINS[coin].rest + "&interval=" + minuten)
-    .then(function (r) { return r.json(); })
-    .then(function (j) {
+  var aktie = istAktie(coin);
+  return Promise.all([fetch("https://api.kraken.com/0/public/OHLC?pair=" + COINS[coin].rest + "&interval=" + minuten +
+      (aktie ? "&asset_class=tokenized_asset" : "")).then(function (r) { return r.json(); }), aktie ? dollarKurs() : 1])
+    .then(function (x) {
+      var j = x[0], fx = x[1] || 1;
       var key = Object.keys(j.result).filter(function (k) { return k !== "last"; })[0];
-      return j.result[key].map(function (k) { return {time: +k[0], open: +k[1], high: +k[2], low: +k[3], close: +k[4]}; });
+      return j.result[key].map(function (k) { return {time: +k[0], open: k[1] / fx, high: k[2] / fx, low: k[3] / fx, close: k[4] / fx}; });
     });
 }
 function naechsteKerze(cs, p, sek) {
@@ -398,7 +408,7 @@ function verbinde() {
   try { ws = new WebSocket("wss://ws.kraken.com/v2"); } catch (e) { setTimeout(verbinde, 3000); return; }
   S.ws = ws;
   ws.onopen = function () {
-    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: NAMEN.map(function (n) { return n + "/EUR"; })}}));
+    ws.send(JSON.stringify({method: "subscribe", params: {channel: "ticker", symbol: NAMEN.filter(function (n) { return !istAktie(n); }).map(function (n) { return n + "/EUR"; })}}));
   };
   ws.onmessage = function (e) {
     var m = JSON.parse(e.data);
@@ -414,7 +424,7 @@ var pollLaeuft = false;
 function poll() {
   if (S.wsOk || pollLaeuft) return;
   pollLaeuft = true;
-  fetch("https://api.kraken.com/0/public/Ticker?pair=" + NAMEN.map(function (n) { return COINS[n].rest; }).join(","))
+  fetch("https://api.kraken.com/0/public/Ticker?pair=" + NAMEN.filter(function (n) { return !istAktie(n); }).map(function (n) { return COINS[n].rest; }).join(","))
     .then(function (r) { return r.json(); })
     .then(function (j) {
       Object.keys(j.result).forEach(function (k) {
@@ -747,7 +757,7 @@ setInterval(zeigeEquity, 15000);
 sekunde();
 </script>
 <script src="extra.js?v=20261224a"></script>
-<script src="coins.js?v=20261224a"></script>
+<script src="coins.js?v=20261225a"></script>
 <script src="depot.js?v=20261224a"></script>
 </body>
 </html>

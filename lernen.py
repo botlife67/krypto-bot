@@ -303,8 +303,9 @@ def lerne_stile(kerzen, zeitrahmen, p, cfg, stile, start, mitte, ende):
         if cfg.get("probe") and stil == "abwarten":
             # Probier-Modus: statt abwarten den am wenigsten schlechten Stil (beide Phasen) – nur mit kleinem Einsatz
             q = lambda s: min(lern[s]["note"], pruef[s]["note"])
-            kand = max((s for s in STILE if s != "abwarten"), key=q)
-            if alt in lern and alt != "abwarten" and q(kand) <= q(alt) + MINDEST_VORSPRUNG:
+            erlaubt = ("traden", "beides") if cfg.get("nur_hebel") else [s for s in STILE if s != "abwarten"]
+            kand = max((s for s in STILE if s in erlaubt), key=q)
+            if alt in lern and alt in erlaubt and q(kand) <= q(alt) + MINDEST_VORSPRUNG:
                 kand = alt               # nicht ständig hin und her wechseln
             stil, probe, wechsel = kand, True, kand != alt
         ergebnis[name] = {"stil": stil, "vorher": alt, "wechsel": wechsel, "probe": probe,

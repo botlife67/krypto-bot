@@ -78,6 +78,8 @@ MAX_ANTEIL = 0.60                # große Chance: bis 60 % vom Depot in einen Co
 MIN_EINSATZ = 100.0              # zum Ausprobieren: ab 100 €
 PROBE_MODUS = True               # Tests noch im Minus? Dann trotzdem handeln – aber nur mit 100 € pro Coin (Erfahrung sammeln)
 PROBE_BIS = "2026-12-25T19:45:00+00:00"   # 3 Tage, danach schaltet er sich von selbst ab (25.12., 20:45 Uhr)
+VOLLGAS = True                   # immer handeln (5x Hebel, große Einsätze) – auch wenn die Tests Verlust zeigen
+VOLLGAS_CHANCE = 0.6             # Einsatz wie bei "mittlerer bis großer Chance" (ca. 800 € Einsatz pro Trade)
 SELBST_ENTSCHEIDEN = True        # Bot tauscht Coins selbst aus, ohne zu fragen
 AKTIEN = True                    # Aktien (Kraken xStocks mit Hebel) kommen mit in die Auswahl
 MIN_TAGE_KANDIDAT = 5            # so viele Tage Kursgeschichte braucht ein Kandidat mindestens
@@ -914,7 +916,7 @@ def main():
            "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "slippage": 0.001, "oeffnung": MARGIN_EROEFFNUNG,
            "liq_gebuehr": LIQ_GEBUEHR, "bremse": VERLUST_BREMSE,
            "stimmung_reihe": stimmung["reihe"] if stimmung else None, "news_tage": news["tage"] if news else 0,
-           "probe": probe_aktiv}
+           "probe": probe_aktiv or VOLLGAS, "nur_hebel": VOLLGAS and not probe_aktiv}
     stile_neu = STIL_LERNEN and ("stile" not in lern or lern.get("stil_optionen") != lernen.STILE)   # neue Stile: gleich lernen
     if depot.get("bot_modus") != MODUS:                  # Modus gewechselt: sofort mit den neuen Regeln lernen
         lern["zuletzt_ts"] = 0
@@ -929,6 +931,8 @@ def main():
     regel_neu = bool(stimmung) and "regel_tabelle" not in lern                     # Zusatz-Wissen neu: gleich testen
     news_bereit = bool(news) and news["tage"] >= lernen.NEWS_MIN_TAGE and not lern.get("news_getestet")
     probe_neu = lern.get("probe_an", False) != probe_aktiv                          # Probier-Modus an/aus: neu lernen
+    vollgas_neu = lern.get("vollgas", False) != VOLLGAS                            # Vollgas an/aus: neu lernen
+    probe_neu = probe_neu or vollgas_neu
     if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen
                    or neue_coins or regel_neu or news_bereit or probe_neu):
         try:
@@ -943,8 +947,13 @@ def main():
                          "wissen_summe": sum(wissen_tage.values()), "stil_optionen": lernen.STILE,
                          "fenster": erg["fenster"], "coins_gelernt": sorted(kerzen_lernen),
                          "regel_tabelle": erg.get("regel_tabelle", []), "regel_ts": ts,
-                         "news_getestet": news_bereit or lern.get("news_getestet", False), "probe_an": probe_aktiv})
-            if probe_neu and probe_aktiv:
+                         "news_getestet": news_bereit or lern.get("news_getestet", False), "probe_an": probe_aktiv, "vollgas": VOLLGAS})
+            if vollgas_neu and VOLLGAS:
+                meldungen.append("🔥 Vollgas an: Der Bot handelt jetzt immer mit 5x Hebel und großen Einsätzen – "
+                                 "auch wenn seine Tests Verlust zeigen")
+            elif vollgas_neu:
+                meldungen.append("🔥 Vollgas aus: Der Bot handelt wieder nur groß, wo seine Tests Gewinn zeigen")
+            elif probe_neu and probe_aktiv:
                 meldungen.append("🧪 Probier-Modus an (bis 25.12., 20:45 Uhr): Wo die Tests noch im Minus sind, handelt "
                                  "der Bot trotzdem – aber nur mit 100 € pro Coin, um echte Erfahrung zu sammeln")
             elif probe_neu:
@@ -967,7 +976,8 @@ def main():
                 for n, st in erg["stile"].items():
                     if n in depot["coins"]:
                         depot["coins"][n]["stil_soll"] = st["stil"]
-                        depot["coins"][n]["probe"] = bool(st.get("probe"))
+                        depot["coins"][n]["probe"] = bool(st.get("probe")) and not (VOLLGAS and not probe_aktiv)
+                        depot["coins"][n]["vollgas"] = bool(st.get("probe")) and VOLLGAS and not probe_aktiv
             text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(ZEITRAHMEN)} Charts"
             if aktiv.get("stop"):
                 text += f", Stop {aktiv['stop']}x ATR"
@@ -1028,6 +1038,8 @@ def main():
         if kasse_modus:                                 # der Coin darf auf die gemeinsame Kasse zugreifen
             c["cash"], depot["kasse"] = c.get("cash", 0.0) + depot["kasse"], 0.0
         chance = coin_chance(lern, name, c.get("stil", "traden"))
+        if c.get("vollgas"):
+            chance = max(chance, VOLLGAS_CHANCE)        # Vollgas: große Einsätze
 
         abstand = stop_abstand(alle, stop_faktor) if stop_faktor else None
 
@@ -1091,6 +1103,8 @@ def main():
                 meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel)")
         stil = c.get("stil", "traden") if STIL_LERNEN else "traden"
         chance = coin_chance(lern, name, stil)
+        if c.get("vollgas"):
+            chance = max(chance, VOLLGAS_CHANCE)        # Vollgas: große Einsätze
         # Gemeinsame Kasse: investieren mit so viel Geld, wie die Chance hergibt (100 € … 60 % vom Depot)
         if kasse_modus and stil in ("investieren", "beides") and not c.get("invest"):
             ziel_betrag = MIN_EINSATZ * (depotwert * MAX_ANTEIL / MIN_EINSATZ) ** chance * (0.5 if stil == "beides" else 1.0)
@@ -1102,7 +1116,8 @@ def main():
                 trade(name, "Investiert", c["invest"]["einstieg"], betrag, None, 1)
                 meldungen.append(f"📈 {name} investiert {euro(betrag)} bei {euro(preis)} (ohne Hebel) – "
                                  + ("🧪 zum Ausprobieren" if c.get("probe") else
-                                    f"{round(betrag / depotwert * 100)} % vom Depot, Chance {chance_text(chance)}"))
+                                    f"{round(betrag / depotwert * 100)} % vom Depot, "
+                                    + ("🔥 Vollgas" if c.get("vollgas") else f"Chance {chance_text(chance)}")))
 
         # 2. Trend in jedem Chart
         trends = {}
@@ -1174,7 +1189,7 @@ def main():
             stop_text = f", Stop {euro(c['pos']['stop'])}" if c["pos"].get("stop") else ""
             meldungen.append(f"{pfeil} {name} {ziel} {HEBEL}x mit {euro(einsatz)} ({round(einsatz / guthaben * 100)} % vom "
                              f"{'Depot' if kasse_modus else 'Guthaben'}"
-                             f"{(', 🧪 zum Ausprobieren' if c.get('probe') else ', Chance ' + chance_text(chance)) if kasse_modus else ''}) "
+                             f"{(', 🧪 zum Ausprobieren' if c.get('probe') else ', 🔥 Vollgas' if c.get('vollgas') else ', Chance ' + chance_text(chance)) if kasse_modus else ''}) "
                              f"bei {euro(preis)}{stop_text}")
 
         for alt in ("ema_schnell", "ema_langsam"):

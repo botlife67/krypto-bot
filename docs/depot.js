@@ -140,7 +140,7 @@
       if (c.pleite) z.push('<div class="kbz"><span class="down">&#128128; liquidiert – Einsatz weg</span><span></span></div>');
       if (!z.length) z.push('<div class="kbz"><span class="muted">' + (d.kasse !== undefined ? "gerade kein Geld drin" + (c.stil === "abwarten" ? " – wartet ab" : " – wartet auf ein Signal") : "nichts") + '</span><span></span></div>');
       karten.push('<div class="kbcoin" style="--f:' + f + '"><div class="kk"><span><b>' + esc(n) + '</b><span class="st">' + esc(c.name || "") +
-        (d.stil_lernen && c.stil ? " · " + stilName(c.stil) : "") + (c.probe ? " · &#129514; Probe mit 100 €" : "") + (d.kasse !== undefined && c.chance !== undefined && !c.probe ? " · Chance " + (c.chance >= 0.7 ? "groß" : c.chance >= 0.4 ? "mittel" : "klein") : "") + '</span></span><span class="num"><b>' + eur(wert) + '</b> <span class="muted" style="font-size:12px">' +
+        (d.stil_lernen && c.stil ? " · " + stilName(c.stil) : "") + (c.probe ? " · &#129514; Probe mit 100 €" : "") + (c.vollgas ? " · &#128293; Vollgas" : "") + (d.kasse !== undefined && c.chance !== undefined && !c.probe && !c.vollgas ? " · Chance " + (c.chance >= 0.7 ? "groß" : c.chance >= 0.4 ? "mittel" : "klein") : "") + '</span></span><span class="num"><b>' + eur(wert) + '</b> <span class="muted" style="font-size:12px">' +
         (w.wert > 0 ? Math.round(wert / w.wert * 100) : 0) + " %</span></span></div>" + z.join("") + "</div>");
     });
     var frei = d.frei && d.frei.cash > 0.5 ? d.frei.cash : 0;

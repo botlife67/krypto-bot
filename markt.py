@@ -111,7 +111,7 @@ def scanne(aktiv, cfg, zeitrahmen, portfolio, hole_kerzen, konsens, zeit, speich
         try:
             kk = {tf: hole_kerzen(z["paar"], m) for tf, m in zeitrahmen.items()}
             if z.get("aktie") and speichern:
-                speichern(z["sym"], kk[min(zeitrahmen, key=zeitrahmen.get)])   # Aktien-Geschichte selbst sammeln
+                speichern(z["sym"], hole_kerzen(z["paar"], 15))   # Aktien-Geschichte selbst sammeln (15 Min)
         except Exception as e:
             print("Keine Kerzen für", z["sym"], e)
             z["score"] = -99

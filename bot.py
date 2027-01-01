@@ -44,7 +44,8 @@ COINS = {                        # Name -> Kraken-Handelspaar
 }
 HEBEL = 2                        # 1 = ohne Hebel, 2 = doppelt, 5 = fünffach ...
 SHORT_ERLAUBT = True             # False = im Abwärtstrend nur warten statt shorten
-ZEITRAHMEN = {"15m": 15, "1h": 60, "4h": 240}   # Charts, auf die der Bot schaut (Minuten)
+ZEITRAHMEN = {"15m": 15, "1h": 60, "4h": 240}   # Kurse, die der Bot bei Kraken holt (Minuten)
+SIGNALE = {"4h": 240, "12h": 720, "1d": 1440}   # Charts, nach denen er handelt (seit 1.1.: langsamer = weniger Gebühren)
 EINSTIEG_STIMMEN = 3             # Startwert: so viele Charts müssen einig sein (3 = alle, 2 = Mehrheit)
 EMA_SCHNELL = 20                 # Startwert schneller Durchschnitt (Kerzen)
 EMA_LANGSAM = 50                 # Startwert langsamer Durchschnitt (Kerzen)
@@ -66,7 +67,7 @@ TAGESBILANZ_UM_UTC = 19          # 19 Uhr UTC = 20 Uhr deutsche Winterzeit
 KAPITAL_PRO_COIN = START_KAPITAL / 3   # so viel Spielgeld bekommt ein neu hinzugefügter Coin
 STOP_LOSS = True                 # jede Position bekommt einen Stop-Loss, der mitwandert (Trailing-Stop)
 STOP_ATR = 2.5                   # Startwert: Abstand = 2,5 x ATR (typische Schwankung einer Kerze), lernt der Bot selbst
-STOP_CHART = "1h"                # auf diesem Chart wird die ATR gemessen
+STOP_CHART = "4h"                # auf diesem Chart wird die ATR gemessen
 STIL_LERNEN = True               # Bot wählt pro Coin: traden, investieren (kaufen + halten) oder beides
 STIL_NAMEN = {"traden": "Traden", "investieren": "Investieren", "beides": "Beides", "abwarten": "Abwarten"}
 RISIKO_PRO_TRADE = 0.02          # Einsatz so wählen, dass ein Stop-Loss höchstens 2 % vom Guthaben kostet
@@ -78,11 +79,12 @@ MAX_ANTEIL = 0.60                # große Chance: bis 60 % vom Depot in einen Co
 MIN_EINSATZ = 100.0              # zum Ausprobieren: ab 100 €
 PROBE_MODUS = True               # Tests noch im Minus? Dann trotzdem handeln – aber nur mit 100 € pro Coin (Erfahrung sammeln)
 PROBE_BIS = "2026-12-25T19:45:00+00:00"   # 3 Tage, danach schaltet er sich von selbst ab (25.12., 20:45 Uhr)
-VOLLGAS = True                   # immer handeln (5x Hebel, große Einsätze) – auch wenn die Tests Verlust zeigen
+VOLLGAS = False                  # True = immer handeln (5x Hebel, große Einsätze) – auch wenn die Tests Verlust zeigen
+LIMIT_ORDERS = True              # mit Limit-Orders handeln: Kraken-Gebühr 0,40 % statt 0,80 % (halbe Gebühr)
 VOLLGAS_CHANCE = 0.6             # Einsatz wie bei "mittlerer bis großer Chance" (ca. 800 € Einsatz pro Trade)
 SELBST_ENTSCHEIDEN = True        # Bot tauscht Coins selbst aus, ohne zu fragen
 AKTIEN = True                    # Aktien (Kraken xStocks mit Hebel) kommen mit in die Auswahl
-MIN_TAGE_KANDIDAT = 5            # so viele Tage Kursgeschichte braucht ein Kandidat mindestens
+MIN_TAGE_KANDIDAT = 14           # so viele Tage Kursgeschichte braucht ein Kandidat mindestens (4h-Signale)
 RISIKO_MIN = 0.001               # kleine Chance: ein Stop-Loss kostet höchstens 0,1 % vom Depot (= Einsatz um 100 €)
 COIN_AUSWAHL = True              # Bot sucht selbst passende Coins (Löschen nur mit deiner Erlaubnis + Code)
 MAX_COINS_BOT = 5                # so viele Coins darf der Bot höchstens selbst im Portfolio haben
@@ -98,7 +100,7 @@ if MODUS == "risiko":
     RISIKO_PRO_TRADE = 0.10      # ein Stop-Loss darf bis zu 10 % vom Guthaben kosten
     SPARQUOTE = 0.0              # kein Spartopf: Gewinne werden wieder eingesetzt
     VERLUST_BREMSE = False       # keine Bremse nach Verlusten
-    lernen.STIMMEN_OPTIONEN = [2]
+    lernen.STIMMEN_OPTIONEN = [2, 3]
 # ---------------------------------------------------------------------------
 
 # Die Coins kommen aus portfolio.json (wird über die App geändert)
@@ -277,6 +279,8 @@ def setze_gebuehr(depot, ts):
     for grenze, rate in GEBUEHR_STUFEN:
         if umsatz >= grenze:
             GEBUEHR = rate
+    if LIMIT_ORDERS:
+        GEBUEHR = GEBUEHR / 2            # Limit-Order (Maker) statt Sofort-Kauf (Taker)
     depot["gebuehr"], depot["umsatz_30t"] = GEBUEHR, round(umsatz, 2)
     UMSATZ_LAUF.clear()
 
@@ -405,6 +409,27 @@ def verdichten(k15, minuten):
     voll = minuten // 15
     return [{"t": t, "o": g[0]["o"], "h": max(y["h"] for y in g), "l": min(y["l"] for y in g), "c": g[-1]["c"]}
             for t, g in sorted(gruppen.items()) if len(g) == voll]
+
+
+def signal_kerzen(lang15):
+    """Die Handels-Charts (4h, 12h, 1 Tag) aus der langen 15-Min-Reihe bauen – nur fertige Kerzen."""
+    return {tf: verdichten(lang15, m) for tf, m in SIGNALE.items()}
+
+
+_SIGNAL_CACHE = {}
+
+
+def hole_signal(paar, minuten):
+    """Kerzen für den Markt-Check: 12h gibt es bei Kraken nicht – wird aus 4h gebaut."""
+    if minuten != 720:
+        return hole_kerzen(paar, minuten)
+    if paar not in _SIGNAL_CACHE:
+        k4, gruppen = hole_kerzen(paar, 240), {}
+        for x in k4:
+            gruppen.setdefault(x["t"] // 43200 * 43200, []).append(x)
+        _SIGNAL_CACHE[paar] = [{"t": t, "o": g[0]["o"], "h": max(y["h"] for y in g), "l": min(y["l"] for y in g),
+                                "c": g[-1]["c"]} for t, g in sorted(gruppen.items()) if len(g) == 3]
+    return _SIGNAL_CACHE[paar]
 
 
 def lern_kerzen(k, kurz, lang15):
@@ -571,14 +596,14 @@ def fenster_fuer(lang, start, mitte, ende):
     if lang and lang[0]["t"] <= start + 2 * 86400:
         return start, mitte, ende, False
     aufwaermen = 3 * max(l for _, l in lernen.EMA_PAARE)
-    zeiten = [x["t"] for x in lang]
+    zeiten = [x["t"] for x in verdichten(lang, min(SIGNALE.values()))] or [x["t"] for x in lang]
     s = zeiten[min(aufwaermen, len(zeiten) // 2)]
     return s, s + (ende - s) // 2, ende, True
 
 
 def steckbrief_im_fenster(kl, aktiv, cfg, f):
-    w_lern = lernen.stil_test(kl, ZEITRAHMEN, aktiv, f[0], f[1], cfg)
-    w_pruef = lernen.stil_test(kl, ZEITRAHMEN, aktiv, f[1], f[2], cfg)
+    w_lern = lernen.stil_test(kl, SIGNALE, aktiv, f[0], f[1], cfg)
+    w_pruef = lernen.stil_test(kl, SIGNALE, aktiv, f[1], f[2], cfg)
     return coin_steckbrief({s: {"lern": w_lern[s], "pruef": w_pruef[s]} for s in w_lern})
 
 
@@ -613,7 +638,7 @@ def coin_auswahl(depot, lern, cfg, aktiv, ts, zeit, meldungen, budget, kerzen_le
             if not lang or len(lang) * ZEITRAHMEN[kurz] < MIN_TAGE_KANDIDAT * 1440:
                 eintrag["grund"] = "zu wenig Kursgeschichte"
             else:
-                kl = lern_kerzen(k, kurz, lang)
+                kl = signal_kerzen(lang)
                 if z.get("aktie"):
                     kl["_aktie"] = True
                 f = fenster_fuer(lang, start, mitte, ende)
@@ -881,12 +906,12 @@ def main():
                 budget -= wissen_nachladen(n, ts, budget)
             except Exception as e:
                 print("Wissen nachladen klappt gerade nicht bei", n, e)
-            kerzen_lernen[n] = lern_kerzen(k, kurz, archiv_laden(n, k[kurz], ts))
+            kerzen_lernen[n] = signal_kerzen(archiv_laden(n, k[kurz], ts))
             if ist_aktie(n):
                 kerzen_lernen[n]["_aktie"] = True          # Krypto-Stimmung gilt nicht für Aktien
         except Exception as e:
             print("Archiv-Problem bei", n, e)
-            kerzen_lernen[n] = k
+            kerzen_lernen[n] = signal_kerzen(k[kurz])
 
     # Zusatz-Wissen aus dem Internet: Markt-Stimmung (seit 2018) und Nachrichten (sammelt der Bot selbst)
     stimmung, news = None, None
@@ -922,9 +947,10 @@ def main():
         lern["zuletzt_ts"] = 0
         aktiv["einstieg"] = min(aktiv.get("einstieg", EINSTIEG_STIMMEN), max(lernen.STIMMEN_OPTIONEN))
         meldungen.append(f"⚡ Neuer Modus: {MODUS.upper()} – Hebel {HEBEL}x, Einstieg ab {EINSTIEG_STIMMEN} von "
-                         f"{len(ZEITRAHMEN)} Charts, Stop-Loss darf bis {round(RISIKO_PRO_TRADE * 100)} % kosten")
+                         f"{len(SIGNALE)} Charts, Stop-Loss darf bis {round(RISIKO_PRO_TRADE * 100)} % kosten")
         depot["bot_modus"] = MODUS
-    wissen_tage = {n: round(len(k[kurz]) * ZEITRAHMEN[kurz] / 1440) for n, k in kerzen_lernen.items()}
+    s_kurz = min(SIGNALE, key=SIGNALE.get)
+    wissen_tage = {n: round(len(k[s_kurz]) * SIGNALE[s_kurz] / 1440) for n, k in kerzen_lernen.items()}
     mehr_wissen = sum(wissen_tage.values()) > lern.get("wissen_summe", 0) * 1.2 + 5   # viel Neues dazu: gleich lernen
     lern.setdefault("coins_gelernt", sorted(kerzen_lernen))
     neue_coins = sorted(kerzen_lernen) != lern["coins_gelernt"]                     # neuer Coin: sofort lernen
@@ -933,17 +959,19 @@ def main():
     probe_neu = lern.get("probe_an", False) != probe_aktiv                          # Probier-Modus an/aus: neu lernen
     vollgas_neu = lern.get("vollgas", False) != VOLLGAS                            # Vollgas an/aus: neu lernen
     probe_neu = probe_neu or vollgas_neu
+    signale_neu = lern.get("signale") != list(SIGNALE)                              # andere Charts: sofort neu lernen
     if LERNEN and (ts - lern.get("zuletzt_ts", 0) >= LERNEN_ALLE_STUNDEN * 3600 or stile_neu or mehr_wissen
-                   or neue_coins or regel_neu or news_bereit or probe_neu):
+                   or neue_coins or regel_neu or news_bereit or probe_neu or signale_neu):
         try:
-            erg = lernen.lerne(kerzen_lernen, ZEITRAHMEN, aktiv, cfg,
+            erg = lernen.lerne(kerzen_lernen, SIGNALE, aktiv, cfg,
                                {n: c.get("stil", "traden") for n, c in depot["coins"].items()}, lern.get("erfahrung"))
             aktiv = erg["aktiv"]
             lern.update({"aktiv": aktiv, "zuletzt": zeit.isoformat(), "zuletzt_ts": ts,
                          "tabelle": erg["tabelle"], "lern_tage": erg["lern_tage"], "pruef_tage": erg["pruef_tage"],
                          "erfahrung": erg["erfahrung"], "lerntage": lern.get("lerntage", 0) + 1,
-                         "gedaechtnis_tage": round(max(len(k[kurz]) for k in kerzen_lernen.values())
-                                                   * ZEITRAHMEN[kurz] / 1440, 1), "gebuehr": GEBUEHR,
+                         "gedaechtnis_tage": round(max(len(k[s_kurz]) for k in kerzen_lernen.values())
+                                                   * SIGNALE[s_kurz] / 1440, 1), "gebuehr": GEBUEHR,
+                         "signale": list(SIGNALE),
                          "wissen_summe": sum(wissen_tage.values()), "stil_optionen": lernen.STILE,
                          "fenster": erg["fenster"], "coins_gelernt": sorted(kerzen_lernen),
                          "regel_tabelle": erg.get("regel_tabelle", []), "regel_ts": ts,
@@ -978,7 +1006,7 @@ def main():
                         depot["coins"][n]["stil_soll"] = st["stil"]
                         depot["coins"][n]["probe"] = bool(st.get("probe")) and not (VOLLGAS and not probe_aktiv)
                         depot["coins"][n]["vollgas"] = bool(st.get("probe")) and VOLLGAS and not probe_aktiv
-            text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(ZEITRAHMEN)} Charts"
+            text = f"EMA {aktiv['schnell']}/{aktiv['langsam']}, {aktiv['einstieg']} von {len(SIGNALE)} Charts"
             if aktiv.get("stop"):
                 text += f", Stop {aktiv['stop']}x ATR"
             if erg["wechsel"]:
@@ -992,7 +1020,7 @@ def main():
     if not TESTDATEN and ts - depot.get("markt", {}).get("ts", 0) >= LERNEN_ALLE_STUNDEN * 3600:
         try:
             konsens = {}                       # Top-Trader-Bot ist abgeschaltet: keine Profi-Positionen mehr
-            depot["markt"] = markt.scanne(aktiv, cfg, ZEITRAHMEN, COINS, hole_kerzen, konsens, zeit,
+            depot["markt"] = markt.scanne(aktiv, cfg, SIGNALE, COINS, hole_signal, konsens, zeit,
                                           speichern=lambda s, k15: archiv_speichern(s, k15, ts) if AKTIEN else None,
                                           aktien=AKTIEN)
             print("Markt-Scan fertig, Empfehlung:", depot["markt"]["empfehlung"])
@@ -1119,11 +1147,13 @@ def main():
                                     f"{round(betrag / depotwert * 100)} % vom Depot, "
                                     + ("🔥 Vollgas" if c.get("vollgas") else f"Chance {chance_text(chance)}")))
 
-        # 2. Trend in jedem Chart
+        # 2. Trend in jedem Handels-Chart (4h, 12h, 1 Tag – nur fertige Kerzen)
         trends = {}
-        for tf, kk in alle.items():
-            schluss = [x["c"] for x in kk[:-1]][-ema_l * 4:]
-            trends[tf] = ema(schluss, ema_s) > ema(schluss, ema_l)
+        for tf in SIGNALE:
+            kk = kerzen_lernen.get(name, {}).get(tf) or []
+            schluss = [x["c"] for x in kk][-ema_l * 4:]
+            if len(schluss) >= 2:
+                trends[tf] = ema(schluss, ema_s) > ema(schluss, ema_l)
         auf = sum(trends.values())
         ab = len(trends) - auf
         mehrheit = len(trends) // 2 + 1
@@ -1211,7 +1241,7 @@ def main():
     depot["trades"] = depot["trades"][-300:]
     depot.update({"wert": round(wert, 2), "halten": round(halten, 2), "letzter_lauf": zeit.isoformat(),
                   "hebel": HEBEL, "short": SHORT_ERLAUBT, "restmarge": RESTMARGE,
-                  "zeitrahmen": list(ZEITRAHMEN), "einstieg_stimmen": einstieg,
+                  "zeitrahmen": list(SIGNALE), "einstieg_stimmen": einstieg,
                   "stop_loss": STOP_LOSS, "stop_atr": stop_faktor, "stil_lernen": STIL_LERNEN,
                   "risiko": RISIKO_PRO_TRADE, "sparquote": SPARQUOTE, "wissen": wissen_tage,
                   "max_anteil": MAX_ANTEIL, "min_einsatz": MIN_EINSATZ, "risiko_min": RISIKO_MIN,
